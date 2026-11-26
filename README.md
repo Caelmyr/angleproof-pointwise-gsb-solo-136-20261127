@@ -25,7 +25,7 @@ The host route is Python 3.11 or 3.12 with the locked requirements installed. Ru
 | View conditions | Estimate supported contrast bands, check repeats, translate angles to a viewing rail and read a location across captures |
 | Rib geometry | Estimate pitch, slant and phase, read through a complete rib, count physical ribs between marked points |
 | Artwork | Extract original view lanes with an aperture, trace an extracted pixel back to its taps or interlace selected artwork views |
-| Production | Adopt a ruler or reconcile several native spans, make an actual-size PDF, build a test-ladder PDF or check the nearest trim and rib |
+| Production | Adopt a ruler or reconcile several native spans, make an actual-size PDF, plan back-to-back shared vertical knives, build a test-ladder PDF or check the nearest trim and rib |
 | Appearance | Estimate artwork mixing in observed regions, compare relative view color and inspect highlight candidates |
 | Camera calibration | Examine neutral and gray-step charts, check black and flat support and inspect corrected channels |
 | Optical detail | Measure a slanted edge or printed bar target in a photo or series |

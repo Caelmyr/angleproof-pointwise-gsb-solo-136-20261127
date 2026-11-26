@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import angular, archive, bleed, coverage, defects, density, geometry, interlace
-from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, rulers, target
+from . import bars, calibration, color, duopress, geometry, interlace
+from . import angular, archive, bleed, coverage, defects, density, edges, inspection, light, observe, optics, playback, press, rulers, target
 from .imaging import (
     InputError, Rect, dot, elements, integer, number, outline, point, quantiles, rect, segment, to_png,
 )
@@ -383,14 +383,190 @@ class Bench:
                             self.count("aperture_px", 9, 4, 26), self.count("subpixels", 4, 2, 8))
 
     def print_proof(self) -> Reading:
+        if any(self.data.get(key) for key in (
+            "back", "back_source", "back_source_id", "back_id", "back_original", "reverse", "verso",
+        )) or self.data.get("duo") is True \
+                or self.data.get("mode") in ("duo", "back-to-back", "common-trim"):
+            return self.duo_press()
         source = self.active()
         return press.print_original(source, self.field(source), self.scale(source), self.lens(optional=True),
                                     self.data)
 
+    def duo_press(self) -> Reading:
+        data = self.data
+
+        def first(keys, default=None):
+            for key in keys:
+                if data.get(key) is not None:
+                    return data[key]
+            return default
+
+        def source_identity(value):
+            if isinstance(value, dict):
+                return value.get("source") or value.get("source_id") or value.get("id")
+            return value
+
+        front_id = source_identity(first((
+            "front", "front_source", "front_source_id", "front_id", "front_original",
+            "obverse", "face_source", "first", "first_source",
+        )))
+        back_id = source_identity(first((
+            "back", "back_source", "back_source_id", "back_id", "back_original",
+            "reverse", "verso", "rear_source", "second", "second_source",
+        )))
+        front = self.original(front_id) if front_id else self.active()
+        if back_id:
+            back = self.original(back_id)
+        else:
+            scans = [item["id"] for item in self.board["sources"] if item["role"] in ("scan", "target")]
+            other = next((item for item in scans if item != front.id), None)
+            if other is None:
+                raise InputError("Choose two distinct flat scans for the back-to-back proof.")
+            back = self.original(other)
+        if front.id == back.id:
+            raise InputError("Choose distinct front and back originals.")
+
+        width_value = first((
+            "width_mm", "finished_width_mm", "product_width_mm", "trim_width_mm",
+            "finished_width", "product_width", "width",
+        ), 100.0)
+        width = number(width_value, "finished width", 1.0, 2000.0)
+
+        front_calibration = first(("front_calibration", "front_ruler", "front_scale"))
+        if not isinstance(front_calibration, dict):
+            front_calibration = self.scale(front)
+        back_calibration = first(("back_calibration", "back_ruler", "back_scale"))
+        if not isinstance(back_calibration, dict):
+            back_calibration = self.scale(back)
+        tolerance_value = first((
+            "seam_center_tolerance_mm", "seam_tolerance_mm", "seam_center_error_mm",
+            "seam_error_mm", "center_error_mm", "center_tolerance_mm",
+            "seam_center_allowance_mm", "tolerance_mm", "seam_tolerance",
+        ))
+        if tolerance_value is not None:
+            tolerance = number(tolerance_value, "seam-center error", 0.0, 50.0)
+        else:
+            tolerance_px = first((
+                "seam_center_tolerance_px", "seam_tolerance_px", "seam_center_error_px",
+                "seam_error_px", "tolerance_px",
+            ))
+            if tolerance_px is not None:
+                if not front_calibration:
+                    raise InputError("Adopt a front ruler before converting a pixel seam error.")
+                tolerance = number(tolerance_px, "seam-center error in pixels", 0.0, 5000) / front_calibration["px_per_mm"]
+            else:
+                tolerance = number(data.get("tolerance", 0.2), "seam-center error", 0.0, 50.0)
+
+        front_lens_value = first(("front_lens", "front_lens_model", "face_lens", "obverse_lens"))
+        back_lens_value = first(("back_lens", "back_lens_model", "reverse_lens", "verso_lens"))
+        front_lens = Lens.read(front_lens_value) if front_lens_value is not None else self.lens(front, optional=True)
+        back_lens = Lens.read(back_lens_value) if back_lens_value is not None else self.lens(back, optional=True)
+        for prefix, lens_value in (("front", front_lens_value), ("back", back_lens_value)):
+            if isinstance(lens_value, dict) and lens_value.get("seam_phase") is not None:
+                data.setdefault(f"{prefix}_seam_phase", lens_value["seam_phase"])
+
+        front_geo = duopress.build_side("front", front, front_calibration, front_lens, data)
+        back_geo = duopress.build_side("back", back, back_calibration, back_lens, data)
+
+        range_mm_value = first((
+            "front_start_range_mm", "front_start_limits_mm", "start_range_mm",
+            "front_range_mm", "knife_range_mm", "front_knife_range_mm",
+            "front_cut_range_mm", "allowable_start_range_mm", "allowed_start_range_mm",
+            "front_knife_start_range_mm", "start_limits_mm", "front_start_bounds_mm",
+            "front_knife_bounds_mm", "allowable_front_range_mm",
+        ))
+        front_range_mm = None
+        if range_mm_value is not None:
+            front_range_mm = duopress._pair(range_mm_value, "front first-knife range")
+        else:
+            range_px_value = first((
+                "front_start_range_px", "front_start_range", "front_range",
+                "knife_range", "front_knife_range", "start_range",
+                "front_start_bounds", "front_knife_bounds", "front_cut_bounds",
+            ))
+            if range_px_value is not None:
+                x0, x1 = duopress._pair(range_px_value, "front first-knife pixel range")
+                front_range_mm = (front_geo.x_to_t(x0), front_geo.x_to_t(x1))
+            else:
+                lo = first(("front_start_min_mm", "start_min_mm", "front_knife_min_mm"))
+                hi = first(("front_start_max_mm", "start_max_mm", "front_knife_max_mm"))
+                if lo is not None and hi is not None:
+                    front_range_mm = (number(lo, "front start minimum", -2000, 2000),
+                                      number(hi, "front start maximum", -2000, 2000))
+
+        shift_range_value = first((
+            "back_shift_range_mm", "shift_range_mm", "clamp_range_mm", "fixture_range_mm",
+        ))
+        if shift_range_value is not None:
+            shift_bounds = duopress._pair(shift_range_value, "back clamp traverse range")
+        else:
+            limit_value = first((
+                "back_shift_limit_mm", "max_back_shift_mm", "back_travel_mm",
+                "clamp_travel_mm", "clamp_limit_mm", "fixture_travel_mm",
+                "back_clamp_limit_mm", "shift_limit_mm", "max_shift_mm",
+                "back_clamp_shift_limit_mm", "fixture_limit_mm", "back_clamp_travel_mm",
+                "clamp_movement_limit_mm",
+            ))
+            if limit_value is None:
+                limit_px = first(("back_shift_limit_px", "max_back_shift_px", "clamp_travel_px"))
+                limit = abs(number(limit_px, "back clamp travel", 0.000001, 100000)) / back_geo.px_per_mm if limit_px is not None else 10_000.0
+            else:
+                limit = abs(number(limit_value, "back clamp travel limit", 0.0, 5000.0))
+            home_value = first((
+                "back_shift_home_mm", "current_back_shift_mm", "back_shift_origin_mm", "fixture_home_mm",
+            ))
+            home = number(home_value, "back shift home", -5000, 5000) if home_value is not None else 0.0
+            shift_bounds = (home - limit, home + limit)
+
+        pattern_value = first(("pattern", "front_field", "protected_field"))
+        if pattern_value is not None:
+            pattern = rect(pattern_value, front.frame.width, front.frame.height, "front pattern")
+        else:
+            pattern = self.field(front, "field")
+
+        result = duopress.solve_reading(
+            front_geo, back_geo, width_mm=width, tolerance_mm=tolerance,
+            front_start_range_mm=front_range_mm, shift_bounds_mm=shift_bounds,
+            pattern=pattern, options=data,
+        )
+        if result.state.get("adopt", {}).get("zones"):
+            existing_zones = self.board.get("zones") if isinstance(self.board.get("zones"), dict) else {}
+            duo_plan = result.state["adopt"]["zones"]["duo_trim"]
+            result.state["adopt"]["zones"] = {**existing_zones, "duo_trim": duo_plan}
+        if not result.fields.get("feasible") and self.data.get("strict_infeasible") is True:
+            details = result.fields.get("reasons") or [result.fields.get("reason", "No feasible shared trim position.")]
+            raise InputError(" ".join(str(item) for item in details if item))
+        return result
+
     def trim_probe(self) -> Reading:
-        source = self.active()
+        if self.data.get("source") is None and self.data.get("front"):
+            source = self.original(self.data["front"])
+        else:
+            source = self.active()
+        x, y = self.pixel_location()
+
+        duo_plan = None
+        field_setting = self.adopted(source, "field")
+        if isinstance(field_setting, dict) and isinstance(field_setting.get("duo_trim"), dict):
+            candidate = field_setting["duo_trim"]
+            if candidate.get("front_source_id") == source.id:
+                duo_plan = candidate
+        if duo_plan is None:
+            zones = self.board.get("zones") if isinstance(self.board, dict) else None
+            candidate = (zones or {}).get("duo_trim") if isinstance(zones, dict) else None
+            if isinstance(candidate, dict) and candidate.get("front_source_id") == source.id:
+                duo_plan = candidate
+        if duo_plan is None and isinstance(self.data.get("duo_trim"), dict):
+            candidate = self.data["duo_trim"]
+            if candidate.get("front_source_id") in (None, source.id):
+                duo_plan = candidate
+
+        if duo_plan is not None:
+            back = self.original(duo_plan["back_source_id"])
+            return duopress.probe_adopted(duo_plan, source, back, (x, y))
+
         return press.dimension_probe(
-            source, self.field(source), self.pixel_location(), self.scale(source), self.lens(optional=True),
+            source, self.field(source), (x, y), self.scale(source), self.lens(optional=True),
         )
 
     def ladder(self) -> Reading:
@@ -531,7 +707,39 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
     "edge-target": Bench.edge_target,
     "detail-sweep": Bench.detail_sweep,
     "press": Bench.print_proof,
+    "actual-size-proof": Bench.print_proof,
+    "duo-press": Bench.duo_press,
+    "press-duo": Bench.duo_press,
+    "duo-trim": Bench.duo_press,
+    "dual-press": Bench.duo_press,
+    "dual-trim": Bench.duo_press,
+    "back-to-back-press": Bench.duo_press,
+    "b2b-press": Bench.duo_press,
+    "b2b-trim": Bench.duo_press,
+    "front-back-proof": Bench.duo_press,
+    "back-to-back": Bench.duo_press,
+    "back-to-back-proof": Bench.duo_press,
+    "back-to-back-trim": Bench.duo_press,
+    "back-proof": Bench.duo_press,
+    "backside-trim": Bench.duo_press,
+    "common-trim": Bench.duo_press,
+    "shared-trim": Bench.duo_press,
+    "shared-knives": Bench.duo_press,
+    "paired-press": Bench.duo_press,
+    "paired-trim": Bench.duo_press,
+    "twin-trim": Bench.duo_press,
+    "flip-proof": Bench.duo_press,
+    "flip-trim": Bench.duo_press,
+    "duplex-trim": Bench.duo_press,
+    "double-sided-proof": Bench.duo_press,
+    "double-sided-trim": Bench.duo_press,
+    "two-sided-trim": Bench.duo_press,
+    "two-up-trim": Bench.duo_press,
     "trim-probe": Bench.trim_probe,
+    "duo-probe": Bench.trim_probe,
+    "dual-probe": Bench.trim_probe,
+    "back-to-back-probe": Bench.trim_probe,
+    "common-trim-probe": Bench.trim_probe,
     "staircase": Bench.ladder,
     "rail": Bench.rail,
     "angle-pixels": Bench.angular_pixels,
@@ -554,10 +762,20 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
 }
 
 
+for _alias in (
+    "common_trim", "plan_common_trim", "back_to_back", "back_to_back_proof",
+    "dual_press", "duo_proof", "paired_proof", "shared_trim",
+):
+    setattr(Bench, _alias, Bench.duo_press)
+for _alias in ("duo_probe", "dual_probe", "back_to_back_probe", "common_trim_probe"):
+    setattr(Bench, _alias, Bench.trim_probe)
+
+
 def adopt(library: Library, board_id: str, state: dict) -> dict:
+    board = None
     if "source_settings" in state:
         source = state["source_settings"]
-        return library.set_source_settings(board_id, source["source_id"], **source["changes"])
+        board = library.set_source_settings(board_id, source["source_id"], **source["changes"])
     if "place" in state:
         selected = state["place"]
         placement = selected["record"].copy()
@@ -565,5 +783,10 @@ def adopt(library: Library, board_id: str, state: dict) -> dict:
         library.set_placement(board_id, selected["source_id"], placement)
         return library.board(board_id)
     if "adopt" in state:
-        return library.set_settings(board_id, **state["adopt"])
+        board = library.set_settings(board_id, **state["adopt"])
+    if state.get("activate_source"):
+        library.active_source(board_id, state["activate_source"])
+        return library.board(board_id)
+    if board is not None:
+        return board
     raise InputError("There is no new bench setting to adopt from this reading.")

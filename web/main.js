@@ -306,6 +306,7 @@ function putList(node,type) {
   const sources=state.board?.sources || [];
   let entries=[];
   if (type==='plane') entries=sources.filter(item => ['target','scan','reference'].includes(item.role));
+  if (type==='scan'||type==='scan-b') entries=sources.filter(item => ['scan','target'].includes(item.role));
   if (['photo','photos','photo-b'].includes(type)) entries=sources.filter(item => item.role==='photo');
   if (type==='any-original') entries=ordered(sources,roles).filter(item => item.id!==planeID());
   if (type==='references') entries=sources.filter(item => item.role==='reference');
@@ -393,7 +394,7 @@ function setupForm() {
         for (const value of choices) {
           const option=element('option','',nameField(value));option.value=value;node.append(option);
         }
-      } else if (['plane','photo','photo-b','photos','references','any-original','reading','reading-b','blacks','flats'].includes(type)) {
+      } else if (['plane','scan','scan-b','photo','photo-b','photos','references','any-original','reading','reading-b','blacks','flats'].includes(type)) {
         node=element('select');
         node.multiple=['photos','references','blacks','flats'].includes(type);
         if (node.multiple) node.size=4;
@@ -459,6 +460,7 @@ function drawAdopted() {
   if (lens) list.append(element('li','',Number(lens.pitch.toFixed(4))+' px pitch'));
   if (calibration) list.append(element('li','',Number(calibration.px_per_mm.toFixed(4))+' px per mm'));
   if (zones && zones.plane===original?.id) list.append(element('li','',zones.ranges.length+' readable band(s)'));
+  if (zones?.duo_trim) list.append(element('li','','Back-to-back knives adopted'));
   if (!list.children.length) target.append(element('p','','No readings adopted.'));
   else target.append(list);
 }
@@ -621,6 +623,11 @@ function resultBody(target, data, prefix, savedID=null) {
   head.append(buttons);
   target.append(head);
   const {fields}=data;
+  if (fields.alert) target.append(element('p','message error','⚠ '+fields.alert));
+  if (fields.feasible === false) {
+    const reason=Array.isArray(fields.reasons)?fields.reasons.join(' '):(fields.reason || 'No feasible shared knife position.');
+    target.append(element('p','message error',reason));
+  }
   addFieldGroup(target,fields);
   if (fields.chart) {
     const graphic=chart(fields.chart);
@@ -665,6 +672,13 @@ async function adoptReading(reading) {
   state.board=await request(boardPath('/adopt'),{method:'POST',data:{token:reading.token}});
   message('Reading adopted on this board.');
   drawAdopted();
+  const duo=state.board.zones?.duo_trim;
+  if (duo?.front_source_id && byID(duo.front_source_id) && state.selection!==duo.front_source_id) {
+    state.selection=duo.front_source_id;
+    redrawSources();
+    setupForm();
+    loadImage();
+  }
 }
 async function saveReading(reading) {
   const result=await request(boardPath('/readings'),{method:'POST',data:{token:reading.token}});
