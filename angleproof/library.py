@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS board(
     lens TEXT,
     field TEXT,
     zones TEXT,
+    grayscale TEXT,
     updated TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS source(
@@ -81,6 +82,19 @@ CREATE TABLE IF NOT EXISTS reading(
 CREATE INDEX IF NOT EXISTS idx_source_board ON source(board_id,role,angle,created);
 CREATE INDEX IF NOT EXISTS idx_reading_board ON reading(board_id,kind,created);
 """
+
+# Boards created before the joint gray-scale chain lack the column.
+_MIGRATIONS = (
+    "ALTER TABLE board ADD COLUMN grayscale TEXT",
+)
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(board)")}
+    for statement in _MIGRATIONS:
+        column = statement.split("ADD COLUMN", 1)[1].split()[0]
+        if column not in columns:
+            connection.execute(statement)
 
 
 def _now() -> str:
@@ -124,8 +138,8 @@ def _public_source(row: sqlite3.Row) -> dict:
 
 def _public_board(row: sqlite3.Row) -> dict:
     record = dict(row)
-    for key in ("calibration", "lens", "field", "zones"):
-        record[key] = _read_json(record[key])
+    for key in ("calibration", "lens", "field", "zones", "grayscale"):
+        record[key] = _read_json(record[key]) if key in record.keys() else None
     return record
 
 
@@ -222,6 +236,7 @@ class Library:
         with self.connect() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(_SCHEMA)
+            _migrate(connection)
 
     @contextmanager
     def connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -505,14 +520,14 @@ class Library:
             db.execute("UPDATE board SET updated=? WHERE id=?", (_now(), board_id))
 
     def set_settings(self, board_id: str, **settings: dict | None) -> dict:
-        allowed = ("calibration", "lens", "field", "zones")
+        allowed = ("calibration", "lens", "field", "zones", "grayscale")
         with self.connect(write=True) as db:
             row = self._get_board(db, board_id)
             if not set(settings).issubset(allowed):
                 raise ValueError("Invalid bench setting")
             data = [_json(settings[k]) if k in settings else row[k] for k in allowed]
             db.execute(
-                "UPDATE board SET calibration=?,lens=?,field=?,zones=?,updated=? WHERE id=?",
+                "UPDATE board SET calibration=?,lens=?,field=?,zones=?,grayscale=?,updated=? WHERE id=?",
                 (*data, _now(), board_id),
             )
         return self.board(board_id)

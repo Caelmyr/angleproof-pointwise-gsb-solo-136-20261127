@@ -27,7 +27,7 @@ The host route is Python 3.11 or 3.12 with the locked requirements installed. Ru
 | Artwork | Extract original view lanes with an aperture, trace an extracted pixel back to its taps or interlace selected artwork views |
 | Production | Adopt a ruler or reconcile several native spans, make an actual-size PDF, build a test-ladder PDF or check the nearest trim and rib |
 | Appearance | Estimate artwork mixing in observed regions, compare relative view color and inspect highlight candidates |
-| Camera calibration | Examine neutral and gray-step charts, check black and flat support and inspect corrected channels |
+| Camera calibration | Examine neutral and gray-step charts, build one board-wide joint gray-scale chain across angle photos, check black and flat support and inspect corrected channels |
 | Optical detail | Measure a slanted edge or printed bar target in a photo or series |
 | Defect evidence | Map local bright/dark marks, recurring positions, saturated captures and variation over angles |
 | Measured crops | Inspect intensity histograms, transverse profiles, optical density, cut-line drift and straightened strips |
@@ -42,6 +42,9 @@ The host route is Python 3.11 or 3.12 with the locked requirements installed. Ru
 - View bands use supported camera stations and guarded linear interpolation over the configured angular gap. A photo at one angle gives evidence only from that observation. A dissolve in the blink view is labeled as a visual preview.
 - Pitch estimation assumes one straight, uniform lens family in the selected area. Printed proofs assume one planar scale. Print at 100% and confirm the 25 mm control on paper.
 - Source PNG, JPEG, TIFF, WebP and BMP may be at most 17 MiB, 4,000 pixels on a side and 4.2 million pixels. Individual analysis and export budgets are tighter when a reading holds several images. A board can retain 48 originals, 140 MiB of original bytes and 96 saved readings. Evidence ZIPs are capped at 72 MiB.
+- The joint gray-scale chain uses one physical standard scale for the whole board. A cell keeps its physical level number or is skipped (missing, clipped or overbright); the retained levels stay ordered and no standard level is reused inside one photograph. Each participating photograph gets a single affine brightness correction whose largest cell residual stays inside the tolerance, and it reaches the first photograph through a chain sharing at least two actually measured levels. When the chain is adopted, a color shift is reported only at pixels that both originals really read and whose corrected brightness is bracketed in both photos by the same pair of shared measured levels; other pixels are marked as having no common range.
 - The practice asset is programmatically generated. Regenerate it with `python scripts/make_samples.py` using the locked runtime.
 
 Backend line statistics can be reproduced with `python scripts/count_backend.py --project-root . --source-root . --output /tmp/angleproof-lines.json`.
+
+The joint gray-scale chain and common-range color gating have functional checks in `scripts/verify_grayscale.py`, run with the isolated interpreter: `python3 -I scripts/verify_grayscale.py`.

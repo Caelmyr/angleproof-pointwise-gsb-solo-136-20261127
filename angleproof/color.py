@@ -9,7 +9,8 @@ from scipy import ndimage
 
 from .coverage import detail_limit, stack_limit
 from .geometry import aligned
-from .imaging import InputError, Rect, gray_png, number, outline, quantiles, rgba_values, srgb_to_linear, to_png
+from .grayscale import apply_correction, common_range_mask, photo_entry
+from .imaging import InputError, LUMA, Rect, gray_png, number, outline, quantiles, rgba_values, srgb_to_linear, to_png
 from .library import Original, Reading
 
 _XYZ = np.array([
@@ -45,9 +46,28 @@ def _white_balance(rgb: np.ndarray, check: np.ndarray) -> tuple[np.ndarray, list
     return np.clip(rgb * factor, 0, 1), factor.tolist()
 
 
+def _grayscale_entries(
+    grayscale: dict | None, plane: Original, first: Original, second: Original,
+) -> tuple[dict | None, dict | None]:
+    if not grayscale:
+        return None, None
+    if grayscale.get("plane_id") != plane.id:
+        raise InputError("The adopted gray-scale chain belongs to another reference plane.")
+    entry_a = photo_entry(grayscale, first.id)
+    entry_b = photo_entry(grayscale, second.id)
+    if entry_a is None or entry_b is None:
+        missing = first.name if entry_a is None else second.name
+        raise InputError(
+            f"{missing} is not part of the adopted gray-scale chain. "
+            "Adopt a chain that covers both photographs or remove the adopted gray scale."
+        )
+    return entry_a, entry_b
+
+
 def _compare(
     plane: Original, a: Original, b: Original, area: Rect, neutral: Rect | None,
-) -> tuple[ColorPair, dict]:
+    grayscale: dict | None = None,
+) -> tuple[ColorPair, dict, dict | None]:
     detail_limit(area, "color comparison")
     first, a_valid = aligned(a.frame, a.placement, area)
     second, b_valid = aligned(b.frame, b.placement, area)
@@ -64,7 +84,31 @@ def _compare(
         first, factor_a = _white_balance(first, check_a[0][scope] / 255)
         second, factor_b = _white_balance(second, check_b[0][scope] / 255)
         balance = {"first_RGB_gains": factor_a, "second_RGB_gains": factor_b, "neutral_field": neutral.as_dict()}
-    return ColorPair(lab(first), lab(second), common), balance
+
+    range_info = None
+    valid = common
+    entry_a, entry_b = _grayscale_entries(grayscale, plane, a, b)
+    if entry_a is not None:
+        first = apply_correction(first, entry_a)
+        second = apply_correction(second, entry_b)
+        luma_a = first @ LUMA
+        luma_b = second @ LUMA
+        in_range, shared = common_range_mask(luma_a, luma_b, entry_a, entry_b, grayscale["levels"])
+        valid = common & in_range
+        range_info = {
+            "shared_levels": shared,
+            "corrected_photos": [
+                {"photo": a.name, "gain": entry_a["gain"], "offset": entry_a["offset"],
+                 "retained_levels": entry_a["retained_levels"]},
+                {"photo": b.name, "gain": entry_b["gain"], "offset": entry_b["offset"],
+                 "retained_levels": entry_b["retained_levels"]},
+            ],
+            "no_common_range_pixels": int((common & ~in_range).sum()),
+            "common_range_pixels": int(valid.sum()),
+            "support_pixels": int(common.sum()),
+            "outside_mask": common & ~in_range,
+        }
+    return ColorPair(lab(first), lab(second), valid), balance, range_info
 
 
 def difference(pixels: ColorPair, ignore_brightness: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -106,11 +150,18 @@ def _component_tables(
         reading.marks.append(outline(bounds, "Color drift", "orange"))
 
 
+def _no_range_overlay(outside: np.ndarray, support: np.ndarray) -> bytes:
+    rgb = np.zeros((*outside.shape, 3), dtype=np.uint8)
+    rgb[outside] = np.array([132, 118, 104], dtype=np.uint8)
+    return to_png(rgba_values(rgb, support))
+
+
 def compare(
     plane: Original, first: Original, second: Original, area: Rect,
     neutral: Rect | None, cutoff: float, chroma_only: bool,
+    grayscale: dict | None = None,
 ) -> Reading:
-    pixels, balance = _compare(plane, first, second, area, neutral)
+    pixels, balance, range_info = _compare(plane, first, second, area, neutral, grayscale)
     dl, dc, total = difference(pixels, chroma_only)
     valid = pixels.valid
     high = (total >= cutoff) & valid
@@ -131,7 +182,24 @@ def compare(
     reading.files["color-distance.png"] = _color_overlay(total, valid, cutoff)
     reading.files["signed-luminance-change.png"] = gray_png(dl, valid, -30, 30)
     reading.scope = {"source_id": plane.id, "field": area.as_dict()}
-    reading.hints.append("This is a relative D65/sRGB comparison of camera originals. Process ink color requires a calibrated instrument.")
+    if range_info is not None:
+        reading.fields["grayscale_chain"] = True
+        reading.fields["shared_bracketing_levels"] = range_info["shared_levels"]
+        reading.fields["corrections"] = range_info["corrected_photos"]
+        reading.fields["no_common_range_pixels"] = range_info["no_common_range_pixels"]
+        reading.fields["common_range_pixels"] = range_info["common_range_pixels"]
+        reading.files["no-common-range.png"] = _no_range_overlay(
+            range_info["outside_mask"], range_info["outside_mask"],
+        )
+        reading.hints.append(
+            "Each photograph uses its single adopted gray-scale correction. A color difference is reported only "
+            "where both originals have real pixel readings and both corrected values are bracketed by the same "
+            "pair of actually measured shared gray levels; other pixels are marked as no common range."
+        )
+        if not valid.any():
+            reading.hints.append("No pixel shares a common bracketed gray-scale range in this field.")
+    else:
+        reading.hints.append("This is a relative D65/sRGB comparison of camera originals. Process ink color requires a calibrated instrument.")
     return reading
 
 
@@ -147,7 +215,7 @@ def sweep(
     for photo in photos:
         row = {"capture": photo.name, "angle_deg": photo.angle, "source_id": photo.id}
         try:
-            pixels, balance = _compare(plane, first, photo, area, neutral)
+            pixels, balance, _range = _compare(plane, first, photo, area, neutral)
         except InputError as exc:
             result.rows.append({**row, "error": str(exc), "support": 0, "median": None})
             continue

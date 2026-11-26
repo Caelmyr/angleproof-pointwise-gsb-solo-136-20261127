@@ -456,9 +456,14 @@ function drawAdopted() {
   const lens=physicalSetting(original,'lens');
   const calibration=physicalSetting(original,'calibration');
   const zones=state.board.zones;
+  const grayscale=state.board.grayscale;
   if (lens) list.append(element('li','',Number(lens.pitch.toFixed(4))+' px pitch'));
   if (calibration) list.append(element('li','',Number(calibration.px_per_mm.toFixed(4))+' px per mm'));
   if (zones && zones.plane===original?.id) list.append(element('li','',zones.ranges.length+' readable band(s)'));
+  if (grayscale && grayscale.plane_id===original?.id) {
+    list.append(element('li','',grayscale.photos.length+' gray-scale photo(s), '+
+      grayscale.levels.length+' standard levels'));
+  }
   if (!list.children.length) target.append(element('p','','No readings adopted.'));
   else target.append(list);
 }

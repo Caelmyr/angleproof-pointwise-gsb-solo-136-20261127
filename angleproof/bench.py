@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import angular, archive, bleed, coverage, defects, density, geometry, interlace
+from . import angular, archive, bleed, coverage, defects, density, geometry, grayscale, interlace
 from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, rulers, target
 from .imaging import (
     InputError, Rect, dot, elements, integer, number, outline, point, quantiles, rect, segment, to_png,
@@ -345,6 +345,16 @@ class Bench:
         return light.gray_chart(plane, photo, self.patch(plane, "chart"), self.field(plane), steps,
                                 self.data.get("direction", "across"), self.data)
 
+    def gray_chain(self) -> Reading:
+        plane = self.plane()
+        default = [.13, .29, .46, .65, .83]
+        levels = [number(item, "nominal gray", 0, 1) for item in
+                  elements(self.data.get("levels", default), "gray levels", 3, 14)]
+        return grayscale.build(
+            plane, self.capture_list(12), self.patch(plane, "chart"), levels,
+            self.data.get("direction", "across"), self.data,
+        )
+
     def highlights(self) -> Reading:
         plane, photo = self.plane(), self.auxiliary()
         return light.highlight_map(plane, photo, self.field(plane), self.patch(plane, "white"),
@@ -453,6 +463,7 @@ class Bench:
         return color.compare(
             plane, self.auxiliary(), self.auxiliary(key="photo_b", index=1),
             self.field(plane), white, self.numeric("threshold", 8, .1, 90), bool(self.data.get("chroma_only")),
+            self.board.get("grayscale"),
         )
 
     def color_series(self) -> Reading:
@@ -524,6 +535,7 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
     "bleed": Bench.bleed,
     "bleed-sweep": Bench.bleed_sweep,
     "gray-chart": Bench.gray_chart,
+    "gray-chain": Bench.gray_chain,
     "highlight": Bench.highlights,
     "neutral": Bench.neutral,
     "defects": Bench.defects,
