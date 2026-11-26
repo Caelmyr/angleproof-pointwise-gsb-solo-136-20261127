@@ -55,6 +55,18 @@ const datasets = [
   ['plane_points','Reference marks','points',[[18,18],[581,18],[18,362],[581,362]]],
   ['photo_points','Matching photograph marks','points',[[17,17],[580,17],[17,361],[580,361]]]
 ];
+const fineTextTargets = ['targets','Circled fine-text blocks (one per line: x, y, w, h, angle # label)','targets',
+  '44, 56, 192, 17, -15 # AngleProof title\n45, 266, 108, 28, 0 # Verdigris\n255, 272, 42, 17, 8 # V02 mark\n352, 158, 120, 22, 0 # Angle target'];
+const bracketLimits = [
+  ['max_pair_span_deg','Max ° between the two bracketing photos','number',12],
+  ['minimum_text_pixels','Min countable original pixels / frame','number',300]
+];
+const bracketAdvanced = [
+  ['minimum_frame_coverage','Minimum framed fraction (half frame fails)','number',.9],
+  ['white_level','Blown-white level (0.5–1)','number',.98]
+];
+const savedPlan = ['plan_reading','Reshoot plan to re-check · 选择补拍计划复查','plan'];
+const blankTargets = ['targets','Fine-text blocks (optional if a plan is chosen): x, y, w, h, angle # label','targets',''];
 
 export const groups = [
   ['Original and placement',{
@@ -122,7 +134,8 @@ export const groups = [
        ['minimum_pixels','Minimum area','number',15]]],
     'neutral':['Neutral color drift','Track RGB drift on a neutral patch across the captured angles.',true,[white,capture],[gain]],
     'capture-check':['Capture check','Inspect clipped shadows, clipped channels and edge detail.',true,[field,photo],capStatus],
-    'capture-sweep':['Capture quality sweep','Flag selected originals for visible acquisition defects.',true,[field,capture],capStatus],
+    'capture-sweep':['Capture quality sweep · 拍摄质量扫查','Flag selected originals for visible acquisition defects and re-check a fine-text bracket plan.',true,
+      [field,savedPlan,blankTargets,capture],capStatus],
     'flat-check':['Camera flat support','Find where black and flat controls support a correction.',true,[field,black,flat]],
     'flat-correct':['Camera correction','Render a separate flat-corrected capture using black and flat controls.',true,
       [field,photo,black,flat],[['mask_clipped','Hide corrected pixels outside range','bool',false]]],
@@ -143,6 +156,19 @@ export const groups = [
     'defects':['Local marks','Look for high or low pixels against a supported neighborhood.',false,[field],defects],
     'defect-persistence':['Recurring marks','Track whether local marks recur around the same image location.',true,[field,capture],
       [...defects,['needed_captures','Minimum samples','number',3],['vote_fraction','Minimum vote fraction','number',.7]]]
+  }],
+  ['Fine-text reshoot · 补拍旁证',{
+    'reshoot-plan':['Fine-text reshoot order · 补拍顺序','Circle fine words on the reference and set each corroboration angle. Plan a minimum-movement shooting order across the rig stops; unshot stops are only expected, never counted as captured.',true,
+      [fineTextTargets,
+       ['stops','Rig stop angles (°, comma separated)','values',[-24,-18,-12,-6,0,6,12,18,24]],
+       ['current_angle','Rig current angle (°)','number',0],
+       ['shot_limit','New shots allowed this trip','number',4],
+       ['minimum_complete','Minimum blocks to clear — then minimize travel (optional)','number',null],
+       ...bracketLimits,capture],
+      bracketAdvanced],
+    'reshoot-check':['Bracket re-check · 待补复查','Re-measure a saved plan or circled blocks against the real imported originals. A half-framed or blown-white side keeps a block 待补.',true,
+      [savedPlan,blankTargets,...bracketLimits,capture],
+      bracketAdvanced]
   }],
   ['Measured evidence',{
     'histogram':['Intensity histogram','Count pixels by intensity and inspect a median example.',false,[field],

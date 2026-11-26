@@ -6,7 +6,8 @@ const context = canvas.getContext('2d');
 const state = {
   board: null, catalog: null, tool: 'view-zones', selection: null, page: 'desk',
   image: null, requestID: 0, activeBoardID: 0, mode: null, drag: null, latest: null,
-  archives: new Set(), saved: null, busy: false, fieldInputs: new Map()
+  archives: new Set(), saved: null, busy: false, fieldInputs: new Map(),
+  lastRun: null, witnessView: null
 };
 
 const pageTabs = Array.from(document.querySelectorAll('[data-page]'));
@@ -232,14 +233,20 @@ function paint() {
   if (state.latest?.scope?.source_id===originalForForm()?.id) {
     for (const mark of state.latest.marks) paintShape(mark);
   }
+  if (state.witnessView?.sourceId===originalForForm()?.id) {
+    for (const mark of state.witnessView.marks || []) paintShape(mark);
+  }
   for (const [key,input] of state.fieldInputs.entries()) {
-    if (!['rect','point','points'].includes(input.type)) continue;
+    if (!['rect','point','points','targets'].includes(input.type)) continue;
     if (input.type==='points' && key!=='plane_points') continue;
     const value = readControl(input,false);
     const style = {tone:key.includes('dark')?'orange':'teal',label:key==='field'?'':input.name};
     if (value && input.type==='rect') paintShape({kind:'rect',...value,...style});
     if (value && input.type==='point') paintShape({kind:'point',x:value[0],y:value[1],...style});
     if (value && input.type==='points') value.forEach(([x,y],i) => paintShape({kind:'point',x,y,label:String(i+1)}));
+    if (value && input.type==='targets' && Array.isArray(value)) value.forEach((t,i) =>
+      paintShape({kind:'rect',x:t.x,y:t.y,w:t.w,h:t.h,tone:'orange',
+        label:(i+1)+' · '+t.angle+'°'+(t.label?' '+t.label:'')}));
   }
   if (state.drag) paintShape({kind:'rect',...fromDrag(state.drag.begin,state.drag.end),tone:'orange'});
 }
@@ -259,7 +266,7 @@ function picking(key) {
     entry.picker?.setAttribute('aria-pressed',String(state.mode===entry.key));
   }
   const entry=state.fieldInputs.get(state.mode);
-  $('pick-help').textContent=entry ? ((entry.type==='rect'?'Drag to mark ':'Click to mark ')+entry.name.toLowerCase()) :
+  $('pick-help').textContent=entry ? ((entry.type==='rect'?'Drag to mark ':entry.type==='targets'?'Drag to circle a fine-text block, then repeat; toggle the button when done · ':'Click to mark ')+entry.name.toLowerCase()) :
     'Mark an area with the form or enter exact coordinates.';
 }
 canvas.addEventListener('pointermove', event => {
@@ -276,7 +283,7 @@ canvas.addEventListener('pointerdown', event => {
   if (!entry || !state.image || event.button!==0) return;
   event.preventDefault();
   const loc=domPoint(event);
-  if (entry.type==='rect') {
+  if (entry.type==='rect' || entry.type==='targets') {
     state.drag={begin:loc,end:loc};
     canvas.setPointerCapture(event.pointerId);
   } else if (entry.type==='point') {
@@ -295,11 +302,26 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointerup', event => {
   if (!state.drag) return;
   const current=state.fieldInputs.get(state.mode);
-  if (current) setValue(current,fromDrag(state.drag.begin,domPoint(event)));
+  const rect=fromDrag(state.drag.begin,domPoint(event));
+  if (current?.type==='targets') {
+    appendTarget(current,rect);
+    state.drag=null;
+    paint();
+    return;
+  }
+  if (current) setValue(current,rect);
   state.drag=null;
   picking(current?.key);
   paint();
 });
+function appendTarget(input,rect) {
+  if (rect.w<2 || rect.h<2) return;
+  const existing=input.node.value.trim();
+  const index=existing ? existing.split('\n').filter(l=>l.trim()).length : 0;
+  const line=serializeTarget({...rect,angle:0,label:'Block '+(index+1)});
+  input.node.value=existing ? existing+'\n'+line : line;
+  input.node.dispatchEvent(new Event('input',{bubbles:true}));
+}
 canvas.addEventListener('pointercancel',() => {state.drag=null;paint();});
 
 function putList(node,type) {
@@ -312,7 +334,14 @@ function putList(node,type) {
   if (type==='blacks') entries=sources.filter(item => item.role==='black');
   if (type==='flats') entries=sources.filter(item => item.role==='flat');
   if (type==='reading'||type==='reading-b') entries=state.board?.readings || [];
-  if (!entries.length) {
+  if (type==='plan') entries=(state.board?.readings || [])
+    .filter(row => ['reshoot-plan','reshoot-check'].includes(row.kind));
+  if (type==='plan') {
+    const blank=element('option','',entries.length ? '— No saved plan / use blocks below —' : 'No saved plan; circle blocks below');
+    blank.value='';
+    node.append(blank);
+  }
+  if (!entries.length && type!=='plan') {
     const option=element('option','','No matching originals');
     option.value='';
     node.append(option);
@@ -337,8 +366,26 @@ function setValue(input,value) {
   if (type==='rect') node.value=value ? [value.x,value.y,value.w,value.h].join(', ') : '';
   else if (['point','pair','values'].includes(type)) node.value=value?.join(', ') || '';
   else if (type==='points'||type==='spans') node.value=value ? value.map(pair => pair.join(', ')).join(' / ') : '';
+  else if (type==='targets') node.value=Array.isArray(value) ? value.map(serializeTarget).join('\n') : (value ?? '');
   else if (type==='bool') node.checked=Boolean(value);
   else node.value=value ?? '';
+}
+function serializeTarget(target) {
+  const base=[target.x,target.y,target.w,target.h,target.angle ?? 0].join(', ');
+  return target.label ? base+' # '+target.label : base;
+}
+function parseTargets(text) {
+  const lines=text.split('\n').map(line=>line.trim()).filter(Boolean);
+  if (!lines.length) return undefined;
+  return lines.map((line,index)=>{
+    let body=line, label='';
+    const hash=line.indexOf('#');
+    if (hash>=0) { body=line.slice(0,hash); label=line.slice(hash+1).trim(); }
+    const nums=values(body,5);
+    const [x,y,w,h,angle]=nums;
+    if ([x,y,w,h].some(n=>n<0) || w<=1 || h<=1) throw new Error('Block '+(index+1)+' needs positive x, y, w, h.');
+    return {x,y,w,h,angle,label,key:'t'+(index+1)};
+  });
 }
 function values(text, count) {
   const raw = text.trim().split(/[\s,]+/).filter(x=>x!=='');
@@ -360,6 +407,7 @@ function readControl(input,strict=true) {
       const [x,y,w,h]=values(node.value,4);
       return {x,y,w,h};
     }
+    if (type==='targets') return parseTargets(node.value);
     if (type==='point'||type==='pair') return values(node.value,2);
     if (type==='values') return values(node.value);
     if (type==='points'||type==='spans') return node.value.split('/').map(part=>values(part,type==='spans'?5:2));
@@ -393,11 +441,16 @@ function setupForm() {
         for (const value of choices) {
           const option=element('option','',nameField(value));option.value=value;node.append(option);
         }
-      } else if (['plane','photo','photo-b','photos','references','any-original','reading','reading-b','blacks','flats'].includes(type)) {
+      } else if (['plane','photo','photo-b','photos','references','any-original','reading','reading-b','plan','blacks','flats'].includes(type)) {
         node=element('select');
         node.multiple=['photos','references','blacks','flats'].includes(type);
         if (node.multiple) node.size=4;
         putList(node,type);
+      } else if (type==='targets') {
+        node=element('textarea');
+        node.rows=6;
+        node.placeholder='x, y, w, h, angle # label  (one block per line)';
+        node.spellcheck=false;
       } else {
         node=element('input');
         node.type=({number:'number',bool:'checkbox'})[type] || 'text';
@@ -410,10 +463,12 @@ function setupForm() {
       node.id=id;
       node.name=key;
       const input={key,name,type,node};
-      if (['rect','point'].includes(type)||key==='plane_points') {
-        input.picker=button(type==='rect'?'Mark field':'Pick','pick',()=>picking(key));
+      if (['rect','point','targets'].includes(type)||key==='plane_points') {
+        const pickLabel=type==='targets'?'Circle blocks':(type==='rect'?'Mark field':'Pick');
+        input.picker=button(pickLabel,'pick',()=>picking(key));
         input.picker.setAttribute('aria-label','Mark '+name.toLowerCase());
         input.picker.setAttribute('aria-pressed','false');
+        input.picker.dataset.testid='pick-'+key;
         caption.append(input.picker);
       }
       state.fieldInputs.set(key,input);
@@ -443,6 +498,16 @@ function setupForm() {
   }
   state.mode=null;
   $('pick-help').textContent='Use the reading form to mark an area or point.';
+  const planInput=state.fieldInputs.get('plan_reading');
+  const targetsInput=state.fieldInputs.get('targets');
+  if (planInput && targetsInput) {
+    planInput.node.addEventListener('change',()=>{
+      if (planInput.node.value) { targetsInput.node.value=''; paint(); }
+    });
+    targetsInput.node.addEventListener('input',()=>{
+      if (targetsInput.node.value.trim() && planInput.node.value) planInput.node.value='';
+    });
+  }
   drawAdopted();
   $('run').disabled=!state.board?.sources.length;
 }
@@ -660,6 +725,172 @@ function resultBody(target, data, prefix, savedID=null) {
     }
     target.append(expandable);
   }
+  reshootExtras(target,data,savedID);
+}
+
+function pixelsURL(id) {
+  return boardPath('/originals/'+id+'/pixels.png');
+}
+function witnessAnchor(witness,side) {
+  const wrap=element('span','witness witness-'+side);
+  const sideCN=side==='before'?'前照':'后照';
+  if (!witness) {
+    wrap.append(element('span','witness missing','✕ '+sideCN+' missing / 缺一侧'));
+    return wrap;
+  }
+  if (!witness.real || witness.expected || !witness.source_id) {
+    const planned=element('span','witness planned','◌ '+sideCN+' 待拍 @'+witness.angle_deg+'° (可望补齐)');
+    planned.dataset.testid=side+'-planned';
+    wrap.append(planned);
+    return wrap;
+  }
+  const anchor=element('a','witness-link','📷 '+sideCN+' '+witness.name+' @'+witness.angle_deg+'°');
+  anchor.href=pixelsURL(witness.source_id);
+  anchor.target='_blank';
+  anchor.rel='noopener';
+  anchor.dataset.testid=side+'-original';
+  anchor.dataset.sourceId=witness.source_id;
+  const metrics=[];
+  if (witness.eligible_pixels!=null) metrics.push(witness.eligible_pixels+' px');
+  if (witness.frame_coverage!=null) metrics.push('frame '+(Math.round(witness.frame_coverage*100))+'%');
+  if (metrics.length) anchor.title=metrics.join(' · ');
+  const locate=button('在工作台查看','link-button witness-locate',()=>inspectOriginal(witness.source_id));
+  locate.dataset.testid=side+'-inspect';
+  locate.dataset.sourceId=witness.source_id;
+  wrap.append(anchor);
+  if (metrics.length) wrap.append(element('small','muted',metrics.join(' · ')));
+  wrap.append(locate);
+  return wrap;
+}
+function candidateLine(candidate,side) {
+  if (!candidate || !candidate.source_id || candidate.qualifies) return null;
+  const sideCN=side==='lower'?'前(低角)':'后(高角)';
+  const reasons=(candidate.reasons||[]).map(r=>({
+    frame_partial:'细字框只拍到一部分/一半',too_few_pixels:'可用原片像素不足',
+    mostly_blown_white:'大面积拍白'}[r]||r)).join('；');
+  const line=element('div','witness rejected-candidate');
+  const anchor=element('a','witness-link bad','⚠ '+sideCN+'候选 '+candidate.name+' @'+candidate.angle_deg+'° — '+reasons);
+  anchor.href=pixelsURL(candidate.source_id);
+  anchor.target='_blank';anchor.rel='noopener';
+  anchor.dataset.testid=side+'-rejected';
+  anchor.dataset.sourceId=candidate.source_id;
+  line.append(anchor);
+  return line;
+}
+function reshootExtras(target,data,savedID) {
+  const isPlan=data.kind==='reshoot-plan';
+  const verification=data.fields?.reshoot ||
+    (data.kind==='reshoot-check' ? {summary:data.fields,targets:data.fields.targets} : null);
+  const plan=isPlan ? {order:data.fields.order,targets:data.fields.targets,summary:data.fields} : null;
+  if (!verification && !plan) return;
+  const panel=element('section','reshoot-panel');
+  panel.dataset.testid='reshoot-panel';
+
+  if (plan?.order?.steps?.length) {
+    panel.append(element('h3','','补拍顺序 · Shooting order'));
+    const ol=element('ol','reshoot-order');
+    ol.dataset.testid='reshoot-order';
+    for (const step of plan.order.steps) {
+      const li=element('li','order-step');
+      li.dataset.angle=String(step.angle);
+      li.append(element('strong','',`第 ${step.step} 步 · ${step.angle}°`));
+      li.append(element('span','muted',`移动 ${step.move_deg}°，累计 ${step.cumulative_deg}°`+
+        (step.serves?.length ? ' · 补齐 '+step.serves.join(', ') : '')));
+      ol.append(li);
+    }
+    panel.append(ol);
+  }
+
+  const actions=element('div','result-actions reshoot-actions');
+  const recheck=button('导入新照后复查 · Re-check brackets','button outline',
+    action(()=>runReshoot('reshoot-check',savedID)));
+  recheck.dataset.testid='reshoot-recheck';
+  const sweep=button('在「拍摄质量扫查」中复查 · Re-run quality sweep','button primary',
+    action(()=>runReshoot('capture-sweep',savedID)));
+  sweep.dataset.testid='reshoot-sweep';
+  actions.append(recheck,sweep);
+  panel.append(actions);
+
+  const targets=(verification?.targets || plan?.targets || []);
+  const list=element('div','reshoot-targets');
+  list.dataset.testid='reshoot-targets';
+  for (const item of targets) {
+    const card=element('article','reshoot-target status-'+item.status);
+    card.dataset.key=item.key;
+    card.dataset.status=item.status;
+    const head=element('div','reshoot-target-head');
+    head.append(element('strong','',`${item.key} · ${item.label||''}`));
+    const badge=element('span','status-badge',''+item.status+' · '+(item.status_zh||''));
+    badge.dataset.testid='status-badge';
+    head.append(badge);
+    card.append(head);
+    card.append(element('p','muted',`观察角 ${item.angle_deg}° · 两照间隔上限 ${data.fields?.config?.max_pair_span_deg ?? item.span_deg ?? '—'}°`+
+      (item.span_deg!=null ? ` · 实际间隔 ${item.span_deg}°` : '')));
+    const pair=element('div','bracket-pair');
+    pair.append(witnessAnchor(item.before,'before'));
+    pair.append(element('span','bracket-arrow','⇄'));
+    pair.append(witnessAnchor(item.after,'after'));
+    card.append(pair);
+    const rejected=candidateLine(item.lower_candidate,'lower') || document.createElement('span');
+    const upper=candidateLine(item.upper_candidate,'upper');
+    if (rejected?.classList?.contains('rejected-candidate')) card.append(rejected);
+    if (upper) card.append(upper);
+    if (Array.isArray(item.blockers) && item.blockers.length && item.status!=='confirmed') {
+      card.append(element('p','blockers','待补原因: '+item.blockers.join(', ')));
+    }
+    list.append(card);
+  }
+  panel.append(list);
+  target.append(panel);
+}
+async function runReshoot(tool,savedID) {
+  const photoIds=(state.board?.sources||[]).filter(s=>s.role==='photo').map(s=>s.id);
+  let payload;
+  if (savedID) payload={plan_reading:savedID,photos:photoIds};
+  else payload={...(state.lastRun?.data||{}),photos:photoIds};
+  if (tool==='capture-sweep' && payload.field===undefined) {
+    // Let the backend adopt the plane field; explicit targets drive the bracket check.
+  }
+  state.tool=tool;
+  $('tool').value=tool;
+  setupForm();
+  await executeRun(tool,payload);
+}
+function inspectOriginal(id) {
+  if (!byID(id)) return;
+  state.tool='pixel';
+  $('tool').value='pixel';
+  state.selection=id;
+  state.latest=null;
+  state.witnessView=null;
+  setupForm();
+  redrawSources();
+  loadImage();
+  switchPage('desk');
+  message('Viewing the actual original used as bracket evidence.');
+  request(boardPath('/active'),{method:'POST',data:{source:id}}).catch(()=>{});
+}
+async function executeRun(chosen,data) {
+  const identity=state.activeBoardID;
+  $('run').disabled=true;
+  state.busy=true;
+  message('Reading the original pixels…');
+  try {
+    const result=await request(boardPath('/run/'+chosen),{method:'POST',data});
+    if (state.activeBoardID!==identity) return result;
+    state.tool=chosen;
+    state.lastRun={tool:chosen,data};
+    state.latest=result;
+    $('result').hidden=false;
+    resultBody($('result'),result,boardPath('/preview/'+result.token+'/'));
+    paint();
+    switchPage('desk');
+    message('');
+    return result;
+  } finally {
+    $('run').disabled=!state.board?.sources.length;
+    state.busy=false;
+  }
 }
 async function adoptReading(reading) {
   state.board=await request(boardPath('/adopt'),{method:'POST',data:{token:reading.token}});
@@ -686,23 +917,7 @@ $('analysis-form').addEventListener('submit', action(async () => {
     delete data.slot_count;
   }
   if (['interlace','staircase'].includes(state.tool)) data.view_count=data.view_count??data.views?.length;
-  const identity=state.activeBoardID;
-  const chosen=state.tool;
-  $('run').disabled=true;
-  state.busy=true;
-  message('Reading the original pixels…');
-  try {
-    const result=await request(boardPath('/run/'+chosen),{method:'POST',data});
-    if (state.activeBoardID!==identity || state.tool!==chosen) return;
-    state.latest=result;
-    $('result').hidden=false;
-    resultBody($('result'),result,boardPath('/preview/'+result.token+'/'));
-    paint();
-    message('');
-  } finally {
-    $('run').disabled=!state.board?.sources.length;
-    state.busy=false;
-  }
+  await executeRun(state.tool,data);
 }));
 function drawArchive() {
   const list=$('archive-list');

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from . import angular, archive, bleed, coverage, defects, density, geometry, interlace
-from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, rulers, target
+from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, reshoot, rulers, target
 from .imaging import (
     InputError, Rect, dot, elements, integer, number, outline, point, quantiles, rect, segment, to_png,
 )
@@ -425,8 +425,49 @@ class Bench:
 
     def exposure_stack(self) -> Reading:
         plane = self.plane()
-        return inspection.sweep(plane, self.capture_list(), self.field(plane),
-                                inspection.QualityParameters.read(self.data), self.data)
+        photos = self.capture_list()
+        report = inspection.sweep(plane, photos, self.field(plane),
+                                  inspection.QualityParameters.read(self.data), self.data)
+        data = self.reshoot_data()
+        if reshoot.has_targets(data):
+            try:
+                reshoot.attach_to_sweep(report, plane, photos, data)
+            except InputError as exc:
+                # The photo sweep itself remains valid; only the plan re-check fails.
+                report.fields["reshoot_error"] = str(exc)
+                report.hints.append("Fine-text plan re-check skipped: " + str(exc))
+        return report
+
+    def reshoot_data(self) -> dict:
+        """Resolve a saved plan reading into its request, then overlay this run."""
+        data = reshoot.unwrap_plan(dict(self.data))
+        plan_id = data.get("plan_reading") or data.get("plan_id") or data.get("from_reading")
+        if isinstance(plan_id, str) and not reshoot.has_targets(data):
+            record = self.library.reading(self.board_id, plan_id)
+            saved = (record.get("state") or {}).get("request") or {}
+            merged = {**saved, **data}
+            # A fresh re-check must see newly imported originals; only keep an
+            # explicit current selection, never the saved plan's old id list.
+            if "photos" not in self.data:
+                merged.pop("photos", None)
+            return reshoot.unwrap_plan(merged)
+        return data
+
+    def reshoot_plane(self, data: dict) -> Original:
+        explicit = data.get("plane")
+        return self.original(explicit) if isinstance(explicit, str) and explicit else self.plane()
+
+    def reshoot_plan(self) -> Reading:
+        data = self.reshoot_data()
+        plane = self.reshoot_plane(data)
+        photos = reshoot.photo_pool(self, plane, data)
+        return reshoot.plan_reading(plane, photos, data)
+
+    def reshoot_check(self) -> Reading:
+        data = self.reshoot_data()
+        plane = self.reshoot_plane(data)
+        photos = reshoot.photo_pool(self, plane, data)
+        return reshoot.check_reading(plane, photos, data)
 
     def phase_strip(self) -> Reading:
         source = self.active()
@@ -540,6 +581,24 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
     "blink": Bench.blink,
     "capture-check": Bench.exposure,
     "capture-sweep": Bench.exposure_stack,
+    "reshoot-plan": Bench.reshoot_plan,
+    "reshoot-check": Bench.reshoot_check,
+    "reshoot": Bench.reshoot_plan,
+    "reshoot-order": Bench.reshoot_plan,
+    "reshoot-shots": Bench.reshoot_plan,
+    "shoot-plan": Bench.reshoot_plan,
+    "shoot-order": Bench.reshoot_plan,
+    "retake-plan": Bench.reshoot_plan,
+    "supplement-plan": Bench.reshoot_plan,
+    "fine-text-plan": Bench.reshoot_plan,
+    "bracket-plan": Bench.reshoot_plan,
+    "angle-brackets": Bench.reshoot_plan,
+    "capture-plan": Bench.reshoot_plan,
+    "evidence-plan": Bench.reshoot_plan,
+    "reshoot-verify": Bench.reshoot_check,
+    "reshoot-review": Bench.reshoot_check,
+    "bracket-check": Bench.reshoot_check,
+    "quality-recheck": Bench.reshoot_check,
     "phase-strip": Bench.phase_strip,
     "flat-check": Bench.flat_inspect,
     "flat-correct": Bench.flat_preview,
