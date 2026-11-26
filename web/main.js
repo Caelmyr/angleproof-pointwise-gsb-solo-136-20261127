@@ -233,11 +233,12 @@ function paint() {
     for (const mark of state.latest.marks) paintShape(mark);
   }
   for (const [key,input] of state.fieldInputs.entries()) {
-    if (!['rect','point','points'].includes(input.type)) continue;
+    if (!['rect','rects','point','points'].includes(input.type)) continue;
     if (input.type==='points' && key!=='plane_points') continue;
     const value = readControl(input,false);
     const style = {tone:key.includes('dark')?'orange':'teal',label:key==='field'?'':input.name};
     if (value && input.type==='rect') paintShape({kind:'rect',...value,...style});
+    if (Array.isArray(value) && input.type==='rects') value.forEach((rect,index) => paintShape({kind:'rect',...rect,...style,label:String(index+1)}));
     if (value && input.type==='point') paintShape({kind:'point',x:value[0],y:value[1],...style});
     if (value && input.type==='points') value.forEach(([x,y],i) => paintShape({kind:'point',x,y,label:String(i+1)}));
   }
@@ -259,7 +260,7 @@ function picking(key) {
     entry.picker?.setAttribute('aria-pressed',String(state.mode===entry.key));
   }
   const entry=state.fieldInputs.get(state.mode);
-  $('pick-help').textContent=entry ? ((entry.type==='rect'?'Drag to mark ':'Click to mark ')+entry.name.toLowerCase()) :
+  $('pick-help').textContent=entry ? (((entry.type==='rect'||entry.type==='rects')?'Drag to mark ':'Click to mark ')+entry.name.toLowerCase()) :
     'Mark an area with the form or enter exact coordinates.';
 }
 canvas.addEventListener('pointermove', event => {
@@ -276,7 +277,7 @@ canvas.addEventListener('pointerdown', event => {
   if (!entry || !state.image || event.button!==0) return;
   event.preventDefault();
   const loc=domPoint(event);
-  if (entry.type==='rect') {
+  if (entry.type==='rect' || entry.type==='rects') {
     state.drag={begin:loc,end:loc};
     canvas.setPointerCapture(event.pointerId);
   } else if (entry.type==='point') {
@@ -295,9 +296,15 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointerup', event => {
   if (!state.drag) return;
   const current=state.fieldInputs.get(state.mode);
-  if (current) setValue(current,fromDrag(state.drag.begin,domPoint(event)));
+  const rect=fromDrag(state.drag.begin,domPoint(event));
+  if (current?.type==='rects') {
+    const previous=readControl(current,false) || [];
+    setValue(current,[...previous,rect].slice(-24));
+  } else if (current) {
+    setValue(current,rect);
+  }
   state.drag=null;
-  picking(current?.key);
+  if (current?.type!=='rects') picking(current?.key);
   paint();
 });
 canvas.addEventListener('pointercancel',() => {state.drag=null;paint();});
@@ -335,6 +342,7 @@ function physicalSetting(source, key) {
 function setValue(input,value) {
   const {node,type}=input;
   if (type==='rect') node.value=value ? [value.x,value.y,value.w,value.h].join(', ') : '';
+  else if (type==='rects') node.value=Array.isArray(value) ? value.map(rect => [rect.x,rect.y,rect.w,rect.h].join(', ')).join(' / ') : '';
   else if (['point','pair','values'].includes(type)) node.value=value?.join(', ') || '';
   else if (type==='points'||type==='spans') node.value=value ? value.map(pair => pair.join(', ')).join(' / ') : '';
   else if (type==='bool') node.checked=Boolean(value);
@@ -359,6 +367,13 @@ function readControl(input,strict=true) {
     if (type==='rect') {
       const [x,y,w,h]=values(node.value,4);
       return {x,y,w,h};
+    }
+    if (type==='rects') {
+      if (!node.value.trim()) return [];
+      return node.value.split('/').map(part => {
+        const [x,y,w,h]=values(part,4);
+        return {x,y,w,h};
+      });
     }
     if (type==='point'||type==='pair') return values(node.value,2);
     if (type==='values') return values(node.value);
@@ -403,6 +418,7 @@ function setupForm() {
         node.type=({number:'number',bool:'checkbox'})[type] || 'text';
         if (type==='number') node.step='any';
         if (type==='rect') node.placeholder='left, top, width, height';
+        if (type==='rects') node.placeholder='x, y, w, h / x, y, w, h';
         if (type==='point'||type==='pair') node.placeholder='x, y';
         if (type==='points') node.placeholder='x, y / x, y';
         if (type==='spans') node.placeholder='x, y, x, y, mm / x, y, x, y, mm';
@@ -410,8 +426,8 @@ function setupForm() {
       node.id=id;
       node.name=key;
       const input={key,name,type,node};
-      if (['rect','point'].includes(type)||key==='plane_points') {
-        input.picker=button(type==='rect'?'Mark field':'Pick','pick',()=>picking(key));
+      if (['rect','rects','point'].includes(type)||key==='plane_points') {
+        input.picker=button(type==='point'?'Pick':(type==='rects'?'Mark blocks':'Mark field'),'pick',()=>picking(key));
         input.picker.setAttribute('aria-label','Mark '+name.toLowerCase());
         input.picker.setAttribute('aria-pressed','false');
         caption.append(input.picker);
@@ -456,9 +472,11 @@ function drawAdopted() {
   const lens=physicalSetting(original,'lens');
   const calibration=physicalSetting(original,'calibration');
   const zones=state.board.zones;
+  const band=state.board.band_bleed || state.board.bleed_band || (state.board.bleed?.bleed!==undefined ? state.board.bleed : null);
   if (lens) list.append(element('li','',Number(lens.pitch.toFixed(4))+' px pitch'));
   if (calibration) list.append(element('li','',Number(calibration.px_per_mm.toFixed(4))+' px per mm'));
-  if (zones && zones.plane===original?.id) list.append(element('li','',zones.ranges.length+' readable band(s)'));
+  if (band?.bleed!==undefined) list.append(element('li','','Band bleed '+Number(band.bleed).toFixed(3)+' / white '+Number(band.white_offset ?? band.white).toFixed(3)));
+  if (zones && zones.ranges && zones.plane===original?.id) list.append(element('li','',zones.ranges.length+' readable band(s)'));
   if (!list.children.length) target.append(element('p','','No readings adopted.'));
   else target.append(list);
 }

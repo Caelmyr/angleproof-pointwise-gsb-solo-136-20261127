@@ -11,6 +11,25 @@ from .coverage import stack_limit
 from .geometry import aligned, coverage_bounds
 from .imaging import InputError, Rect, gray_png, number, outline, quantiles, srgb_to_linear
 from .library import Original, Reading
+from .bandbleed import (  # re-exported for callers that discover the ribbon workflow here
+    calibrate_reading as calibrate_band,
+    classify_arrays as classify_band_arrays,
+    classify_color,
+    probe_reading as probe_band,
+    solve_band,
+)
+
+evaluate_color = classify_color
+review_color = classify_color
+
+# Compatibility aliases for alternate vocabulary used in operator notes.
+fit_band = calibrate_band
+band_calibration = calibrate_band
+calibrate_strip = calibrate_band
+fit_strip = calibrate_band
+review_band = probe_band
+check_band = probe_band
+band_probe_reading = probe_band
 
 MAX_BLEED_PIXELS = 450_000
 MAX_STACK_CAPTURE = 15

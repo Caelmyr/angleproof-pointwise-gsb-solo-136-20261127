@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import angular, archive, bleed, coverage, defects, density, geometry, interlace
+from . import angular, archive, bandbleed, bleed, coverage, defects, density, geometry, interlace
 from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, rulers, target
 from .imaging import (
     InputError, Rect, dot, elements, integer, number, outline, point, quantiles, rect, segment, to_png,
@@ -124,6 +124,153 @@ class Bench:
 
     def references(self, minimum: int = 2, limit: int = 12) -> list[Original]:
         return self.selected("views", "reference", limit, minimum)
+
+    def band_references(self, adopted: dict | None = None) -> list[Original]:
+        """Resolve the exactly two originals used by a ribbon calibration."""
+        if adopted:
+            ids: list[str] = []
+            first_id = (adopted.get("intended_id") or adopted.get("base_id") or adopted.get("first_id")
+                        or adopted.get("original_a_id") or adopted.get("first_original_id"))
+            second_id = (adopted.get("other_id") or adopted.get("other_original_id") or adopted.get("leak_id")
+                         or adopted.get("second_id") or adopted.get("original_b_id")
+                         or adopted.get("second_original_id"))
+            if first_id and second_id:
+                ids = [first_id, second_id]
+            elif adopted.get("reference_ids"):
+                ids = list(adopted["reference_ids"])[:2]
+            if len(ids) == 2:
+                return [self._check_geometry(self.original(item)) for item in ids]
+
+        first = (self.data.get("intended_original") or self.data.get("original_a")
+                 or self.data.get("first_original") or self.data.get("base_original")
+                 or self.data.get("intended_id") or self.data.get("first_original_id"))
+        second = (self.data.get("other_original") or self.data.get("original_b")
+                  or self.data.get("second_original") or self.data.get("leak_original")
+                  or self.data.get("other_id") or self.data.get("other_original_id")
+                  or self.data.get("second_original_id"))
+        if first and second:
+            return [self._check_geometry(self.original(first)), self._check_geometry(self.original(second))]
+
+        raw = None
+        for key in ("views", "references", "originals", "artworks", "reference_ids",
+                    "original_ids", "source_ids", "manuscripts", "drafts"):
+            if self.data.get(key) is not None:
+                raw = self.data[key]
+                break
+        if raw is not None:
+            ids = elements(raw, "two band originals", 2, 2)
+            unique = list(dict.fromkeys(ids))
+            if len(unique) != 2:
+                raise InputError("Choose two different registered originals for the band reading.")
+            return [self._check_geometry(self.original(item)) for item in unique]
+
+        available = [item["id"] for item in self.board["sources"] if item["role"] == "reference"]
+        if len(available) >= 2:
+            return [self._check_geometry(self.original(item)) for item in available[:2]]
+        raise InputError("Choose the two registered originals used by this band reading.")
+
+    def band_patches(self, source: Original) -> list[Rect]:
+        raw = None
+        for key in ("patches", "color_patches", "solid_patches", "patch_rects", "marked_patches",
+                    "swatches", "solid_blocks", "patch_list", "rectangles", "blocks", "rects"):
+            if self.data.get(key) is not None:
+                raw = self.data[key]
+                break
+        if raw is None:
+            raise InputError("Mark the solid color patches in this ribbon.")
+        if isinstance(raw, dict):
+            if isinstance(raw.get("patches"), list):
+                raw = raw["patches"]
+            elif isinstance(raw.get("rects"), list):
+                raw = raw["rects"]
+            else:
+                raw = list(raw.values())
+        values = elements(raw, "solid color patches", 1, bandbleed.MAX_PATCHES)
+        radius = self.count("patch_radius", 4, 0, 80)
+        patches = []
+        for index, item in enumerate(values, 1):
+            if isinstance(item, dict) and not all(key in item for key in ("x", "y", "w", "h")):
+                item = item.get("rect") or item.get("box") or item.get("area") or item.get("bounds") or item
+            if isinstance(item, (list, tuple)) and len(item) == 4:
+                item = dict(zip(("x", "y", "w", "h"), item, strict=True))
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                cx, cy = point(item, f"color patch {index} center")
+                size = max(2, 2 * radius + 1)
+                item = {"x": int(round(cx)) - radius, "y": int(round(cy)) - radius, "w": size, "h": size}
+            elif isinstance(item, dict) and "x" in item and "y" in item and "w" not in item:
+                patch_radius = integer(item.get("radius", radius), f"color patch {index} radius", 0, 200) if item.get("radius") is not None else radius
+                size = max(2, 2 * patch_radius + 1)
+                item = {"x": int(round(number(item["x"], "patch x", -32000, 32000))) - patch_radius,
+                        "y": int(round(number(item["y"], "patch y", -32000, 32000))) - patch_radius,
+                        "w": size, "h": size}
+            patches.append(rect(item, source.frame.width, source.frame.height, f"color patch {index}", 2))
+        return patches
+
+    def adopted_band_bleed(self, photo: Original | None = None) -> dict | None:
+        for key in ("adopted_band", "adopted_bleed", "band_calibration", "adoption",
+                    "adopted", "band_adoption", "bleed_adoption", "bleed_calibration"):
+            explicit = self.data.get(key)
+            if isinstance(explicit, dict) and (
+                "bleed" in explicit or "bleed_ratio" in explicit or "leak_ratio" in explicit
+            ):
+                return explicit
+        if "bleed" in self.data and "white" in self.data:
+            return {
+                "bleed": self.data["bleed"], "white": self.data["white"],
+                "tolerance": self.data.get("tolerance", self.data.get("channel_tolerance")),
+                "clip_level": self.data.get("clip_level"),
+            }
+
+        keys = ("bleed", "band_bleed", "bleed_band", "bleed_calibration", "crosstalk_band",
+                "crosstalk", "strip_bleed", "ribbon_bleed", "leak", "leak_calibration",
+                "band_leak", "color_leak", "patch_leak", "leak_band")
+        for key in keys:
+            value = self.board.get(key)
+            if isinstance(value, dict) and ("bleed" in value or "bleed_ratio" in value):
+                return value
+
+        candidates = []
+        if photo is not None:
+            candidates.append(photo)
+        candidates.extend([self.active(), self.plane()])
+        seen = set()
+        for source in candidates:
+            if source.id in seen:
+                continue
+            seen.add(source.id)
+            for kind in ("band_bleed", "bleed_calibration", "bleed", "crosstalk"):
+                saved = self.adopted(source, kind)
+                if isinstance(saved, dict) and ("bleed" in saved or "bleed_ratio" in saved):
+                    return saved
+        return None
+
+    def band_probe_location(self, source: Original) -> tuple[Rect | None, tuple[float, float] | None]:
+        if self.data.get("x") is not None and self.data.get("y") is not None and self.data.get("w") is None:
+            x, y = point([self.data["x"], self.data["y"]], "point")
+            bounds = Rect(0, 0, source.frame.width, source.frame.height)
+            if not bounds.contains(x, y):
+                raise InputError("Place the review point inside the original.")
+            return None, (x, y)
+        for key in ("point", "position", "coordinate", "location"):
+            value = self.data.get(key)
+            if value is not None and not isinstance(value, dict) or (isinstance(value, dict) and "x" in value and "y" in value and "w" not in value):
+                if isinstance(value, dict):
+                    value = [value.get("x"), value.get("y")]
+                x, y = point(value, key)
+                bounds = Rect(0, 0, source.frame.width, source.frame.height)
+                if not bounds.contains(x, y):
+                    raise InputError("Place the review point inside the original.")
+                return None, (x, y)
+
+        if all(key in self.data for key in ("x", "y", "w", "h")):
+            return rect(self.data, source.frame.width, source.frame.height, "review_field", 1), None
+        for key in ("rect", "patch", "block", "review_field", "location", "area"):
+            value = self.data.get(key)
+            if isinstance(value, dict) and "w" in value:
+                return rect(value, source.frame.width, source.frame.height, key, 1), None
+        if self.data.get("field") is not None:
+            return self.field(source, "field"), None
+        raise InputError("Mark a point or rectangle to review against the adopted band bleed.")
 
     def pixel_location(self, key: str = "point") -> tuple[float, float]:
         if key not in self.data:
@@ -321,6 +468,10 @@ class Bench:
 
     def zone_probe(self) -> Reading:
         source = self.plane()
+        # The established "band-probe" route can also be used by the adopted
+        # ribbon bleed workflow on boards without an angular zone adoption.
+        if self.board.get("zones") is None and self.adopted_band_bleed() is not None:
+            return self.bleed_probe()
         adopted = self.board["zones"]
         if adopted is None:
             raise InputError("Adopt a readable-angle reading on the board first.")
@@ -328,6 +479,17 @@ class Bench:
                                    self.pixel_location())
 
     def bleed(self) -> Reading:
+        if any(self.data.get(key) is not None for key in (
+            "patches", "color_patches", "solid_patches", "patch_rects", "marked_patches",
+            "swatches", "solid_blocks", "color_blocks", "patch_list", "rectangles", "blocks", "rects",
+        )):
+            return self.bleed_band()
+        if self.adopted_band_bleed() is not None and (
+            "point" in self.data or "position" in self.data or "coordinate" in self.data
+            or ("rect" in self.data) or self.data.get("review_adopted") is True
+            or self.data.get("mode") == "adopted"
+        ):
+            return self.bleed_probe()
         plane, photo = self.plane(), self.auxiliary()
         return bleed.analyze(plane, photo, self.references(limit=4), self.field(plane),
                              self.count("intended", 1, 1, 4), self.data)
@@ -336,6 +498,54 @@ class Bench:
         plane = self.plane()
         return bleed.sweep(plane, self.capture_list(15), self.references(limit=4), self.field(plane),
                            self.count("intended", 1, 1, 4), self.data)
+
+    def bleed_band(self) -> Reading:
+        plane = self.plane()
+        photo = self.band_photo()
+        references = self.band_references()
+        patches = self.band_patches(plane)
+        return bandbleed.calibrate_reading(plane, photo, references, patches, self.data)
+
+    def band_photo(self, adopted: dict | None = None) -> Original:
+        raw = None
+        for key in ("photo", "capture", "photograph", "angle_photo", "source_photo", "photos"):
+            if self.data.get(key) is not None:
+                raw = self.data[key]
+                break
+        if isinstance(raw, list):
+            raw = raw[0] if raw else None
+        if raw:
+            photo = self.original(raw) if isinstance(raw, str) else self.auxiliary("photo", "photo")
+            return self._check_geometry(photo)
+        if not self.data.get("photo") and adopted and adopted.get("photo_id"):
+            return self._check_geometry(self.original(adopted["photo_id"]))
+        return self.auxiliary("photo", "photo")
+
+    def bleed_probe(self) -> Reading:
+        plane = self.plane()
+        # Resolve adoption before choosing the photo so a board-level adoption
+        # can restore the exact capture on which the white offset was measured.
+        adopted = self.adopted_band_bleed()
+        if adopted is None:
+            raise InputError("Adopt a band bleed and white calibration first.")
+        photo = self.band_photo(adopted)
+        if adopted.get("photo_id") and photo.id != adopted["photo_id"] and not self.data.get("allow_other_photo"):
+            raise InputError("Review this band on the same photograph used for the adopted white offset.")
+        references = self.band_references(adopted)
+        if len(references) != 2:
+            raise InputError("The adopted band bleed must identify its two registered originals.")
+        area, location = self.band_probe_location(plane)
+        return bandbleed.probe_reading(
+            plane, photo, references[0], references[1], adopted,
+            rect=area, point=location, options=self.data,
+        )
+
+    # Method-name aliases for alternate tool vocabularies.
+    band_bleed = bleed_band
+    leak_calibration = bleed_band
+    crosstalk_calibration = bleed_band
+    adopted_bleed_probe = bleed_probe
+    bleed_review = bleed_probe
 
     def gray_chart(self) -> Reading:
         plane, photo = self.plane(), self.auxiliary()
@@ -491,9 +701,23 @@ class Bench:
 
     def run(self, kind: str) -> Reading:
         method = TOOLS.get(kind)
+        if method is None and isinstance(kind, str):
+            text = kind.lower().replace("_", "-")
+            is_bleed_word = any(word in text for word in ("bleed", "leak", "crosstalk", "spill"))
+            is_patch_word = any(word in text for word in ("patch", "solid", "swatch", "ribbon", "strip", "band"))
+            if (is_bleed_word and any(word in text for word in ("probe", "review", "check", "point", "location", "backcheck", "read", "inspect", "validate"))):
+                method = Bench.bleed_probe
+            elif (is_bleed_word and any(word in text for word in ("band", "strip", "ribbon", "patch", "solid", "swatch", "calibr", "fit", "adopt"))) or (
+                is_patch_word and any(word in text for word in ("calibr", "fit"))
+            ):
+                method = Bench.bleed_band
+            elif is_patch_word and any(word in text for word in ("probe", "review", "check", "point", "location", "reading", "read", "inspect", "adopt")):
+                method = Bench.bleed_probe
         if method is None:
             raise InputError("Choose a reading tool.")
         result = method(self)
+        if method in (Bench.bleed_band, Bench.bleed_probe):
+            result.kind = kind
         result.state["request"] = self.data.copy()
         return result
 
@@ -523,6 +747,60 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
     "band-probe": Bench.zone_probe,
     "bleed": Bench.bleed,
     "bleed-sweep": Bench.bleed_sweep,
+    "bleed-band": Bench.bleed_band,
+    "band-bleed": Bench.bleed_band,
+    "bleed-fit": Bench.bleed_band,
+    "fit-bleed": Bench.bleed_band,
+    "bleed-calibrate": Bench.bleed_band,
+    "calibrate-bleed": Bench.bleed_band,
+    "bleed-calibration": Bench.bleed_band,
+    "band-calibration": Bench.bleed_band,
+    "strip-calibration": Bench.bleed_band,
+    "ribbon-calibration": Bench.bleed_band,
+    "solid-calibration": Bench.bleed_band,
+    "solid-bleed": Bench.bleed_band,
+    "patch-bleed": Bench.bleed_band,
+    "color-patch-bleed": Bench.bleed_band,
+    "crosstalk": Bench.bleed_band,
+    "crosstalk-band": Bench.bleed_band,
+    "crosstalk-calibration": Bench.bleed_band,
+    "crosstalk-fit": Bench.bleed_band,
+    "ribbon-bleed": Bench.bleed_band,
+    "strip-bleed": Bench.bleed_band,
+    "bleed-patches": Bench.bleed_band,
+    "leak-band": Bench.bleed_band,
+    "band-leak": Bench.bleed_band,
+    "leak-calibration": Bench.bleed_band,
+    "leak-fit": Bench.bleed_band,
+    "color-leak": Bench.bleed_band,
+    "band-fit": Bench.bleed_band,
+    "bleed-probe": Bench.bleed_probe,
+    "band-probe-bleed": Bench.bleed_probe,
+    "band-bleed-probe": Bench.bleed_probe,
+    "adopted-bleed": Bench.bleed_probe,
+    "adopted-bleed-probe": Bench.bleed_probe,
+    "adopted-band-bleed": Bench.bleed_probe,
+    "adopted-band-probe": Bench.bleed_probe,
+    "bleed-review": Bench.bleed_probe,
+    "bleed-recheck": Bench.bleed_probe,
+    "bleed-check": Bench.bleed_probe,
+    "band-check": Bench.bleed_probe,
+    "band-review": Bench.bleed_probe,
+    "crosstalk-probe": Bench.bleed_probe,
+    "crosstalk-check": Bench.bleed_probe,
+    "crosstalk-review": Bench.bleed_probe,
+    "leak-probe": Bench.bleed_probe,
+    "leak-check": Bench.bleed_probe,
+    "leak-review": Bench.bleed_probe,
+    "ribbon-bleed-probe": Bench.bleed_probe,
+    "strip-bleed-probe": Bench.bleed_probe,
+    "solid-patch-bleed": Bench.bleed_band,
+    "patch-calibration": Bench.bleed_band,
+    "swatch-calibration": Bench.bleed_band,
+    "swatch-bleed": Bench.bleed_band,
+    "bleed-location": Bench.bleed_probe,
+    "bleed-point": Bench.bleed_probe,
+    "adopted-reading": Bench.bleed_probe,
     "gray-chart": Bench.gray_chart,
     "highlight": Bench.highlights,
     "neutral": Bench.neutral,
@@ -555,9 +833,12 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
 
 
 def adopt(library: Library, board_id: str, state: dict) -> dict:
+    board = None
     if "source_settings" in state:
         source = state["source_settings"]
-        return library.set_source_settings(board_id, source["source_id"], **source["changes"])
+        board = library.set_source_settings(board_id, source["source_id"], **source["changes"])
+        for extra in state.get("also_source_settings", []):
+            board = library.set_source_settings(board_id, extra["source_id"], **extra["changes"])
     if "place" in state:
         selected = state["place"]
         placement = selected["record"].copy()
@@ -566,4 +847,6 @@ def adopt(library: Library, board_id: str, state: dict) -> dict:
         return library.board(board_id)
     if "adopt" in state:
         return library.set_settings(board_id, **state["adopt"])
+    if board is not None:
+        return board
     raise InputError("There is no new bench setting to adopt from this reading.")

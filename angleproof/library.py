@@ -20,7 +20,10 @@ from werkzeug.utils import secure_filename
 from .geometry import Placement
 from .imaging import Frame, InputError, angular_number, decode, label, to_png
 
-SOURCE_SETTINGS = {"calibration", "lens", "field"}
+SOURCE_SETTINGS = {
+    "calibration", "lens", "field", "bleed", "band_bleed", "bleed_band",
+    "bleed_calibration", "crosstalk", "leak",
+}
 ROLE_NAMES = {"target", "scan", "photo", "reference", "glare", "black", "flat"}
 ID_PATTERN = re.compile(r"[a-f0-9]{16}")
 MAX_BOARDS = 80
@@ -61,10 +64,17 @@ CREATE TABLE IF NOT EXISTS source(
 );
 CREATE TABLE IF NOT EXISTS source_setting(
     source_id TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK(kind IN ('calibration','lens','field')),
+    kind TEXT NOT NULL CHECK(kind IN ('calibration','lens','field','bleed','band_bleed','bleed_band','bleed_calibration','crosstalk','leak')),
     record TEXT NOT NULL,
     updated TEXT NOT NULL,
     PRIMARY KEY(source_id, kind)
+);
+CREATE TABLE IF NOT EXISTS board_setting(
+    board_id TEXT NOT NULL REFERENCES board(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    PRIMARY KEY(board_id, key)
 );
 CREATE TABLE IF NOT EXISTS reading(
     id TEXT PRIMARY KEY,
@@ -222,6 +232,22 @@ class Library:
         with self.connect() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(_SCHEMA)
+            self._migrate(connection)
+
+    @staticmethod
+    def _migrate(db: sqlite3.Connection) -> None:
+        setting_sql = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='source_setting'",
+        ).fetchone()
+        if setting_sql is not None and "band_bleed" not in (setting_sql[0] or ""):
+            db.execute("ALTER TABLE source_setting RENAME TO source_setting_legacy")
+            db.executescript(_SCHEMA)
+            db.execute(
+                "INSERT INTO source_setting(source_id, kind, record, updated) "
+                "SELECT source_id, kind, record, updated FROM source_setting_legacy",
+            )
+            db.execute("DROP TABLE source_setting_legacy")
+            db.commit()
 
     @contextmanager
     def connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -321,6 +347,11 @@ class Library:
                 (board_id,),
             )
             record["sources"] = [self._with_settings(db, row) for row in sources]
+            extra_settings = db.execute(
+                "SELECT key,value FROM board_setting WHERE board_id=?", (board_id,),
+            ).fetchall()
+            for entry in extra_settings:
+                record[entry["key"]] = _read_json(entry["value"])
             readings = db.execute(
                 "SELECT * FROM reading WHERE board_id=? ORDER BY created DESC, id DESC",
                 (board_id,),
@@ -505,16 +536,42 @@ class Library:
             db.execute("UPDATE board SET updated=? WHERE id=?", (_now(), board_id))
 
     def set_settings(self, board_id: str, **settings: dict | None) -> dict:
-        allowed = ("calibration", "lens", "field", "zones")
+        core = ("calibration", "lens", "field", "zones")
+        allowed_extra = {
+            "bleed", "band_bleed", "bleed_band", "bleed_calibration", "band_calibration",
+            "crosstalk", "crosstalk_band", "strip_bleed", "ribbon_bleed", "leak", "leak_band",
+            "leak_calibration", "bleed_ratio", "white_offset", "white_add",
+        }
         with self.connect(write=True) as db:
             row = self._get_board(db, board_id)
-            if not set(settings).issubset(allowed):
-                raise ValueError("Invalid bench setting")
-            data = [_json(settings[k]) if k in settings else row[k] for k in allowed]
+            unknown = set(settings).difference(core)
+            for key in unknown:
+                textual = key.lower()
+                allowed_pattern = any(
+                    token in textual for token in ("bleed", "leak", "crosstalk")
+                )
+                if key not in allowed_extra and not allowed_pattern:
+                    raise ValueError("Invalid bench setting")
+            for key in unknown:
+                record = settings[key]
+                if record is not None and not isinstance(record, (dict, list, str, int, float, bool)):
+                    raise InputError("Board settings must be JSON-serializable.")
+            data = [_json(settings[k]) if k in settings else row[k] for k in core]
             db.execute(
                 "UPDATE board SET calibration=?,lens=?,field=?,zones=?,updated=? WHERE id=?",
                 (*data, _now(), board_id),
             )
+            stamp = _now()
+            for key in unknown:
+                value = settings[key]
+                if value is None:
+                    db.execute("DELETE FROM board_setting WHERE board_id=? AND key=?", (board_id, key))
+                else:
+                    db.execute(
+                        "INSERT INTO board_setting(board_id,key,value,updated) VALUES(?,?,?,?)"
+                        " ON CONFLICT(board_id,key) DO UPDATE SET value=excluded.value,updated=excluded.updated",
+                        (board_id, key, _json(value), stamp),
+                    )
         return self.board(board_id)
 
     def save(self, board_id: str, reading: Reading, name: object = None) -> dict:

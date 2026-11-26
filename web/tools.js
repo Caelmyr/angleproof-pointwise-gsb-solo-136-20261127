@@ -25,6 +25,13 @@ const bleed = [
   ['intended','Intended artwork slot','number',1],['max_error','Maximum RGB residual','number',.16],
   ['min_separation','Minimum artwork separation','number',.04],['light_space','RGB space','select','srgb',['srgb','linear']]
 ];
+const bandBleed = [
+  ['tolerance','Unclipped channel tolerance (0.016 ≈ 4/255)','number',.016],
+  ['max_white','Maximum common white offset','number',.2],
+  ['minimum_patches','Minimum supported color blocks','number',2],
+  ['selection','When several calibrations work','select','more_patches',['more_patches','minimum_bleed']],
+  ['intended','Intended artwork slot','number',1]
+];
 const details = [
   ['direction','Edge direction','select','auto',orientations],['aperture_px','Edge range (px)','number',9],
   ['subpixels','Subpixels per bin','number',4]
@@ -112,6 +119,10 @@ export const groups = [
     'bleed':['View bleed','Estimate unintended artwork in one photo using registered reference images.',true,
       [field,photo,artworks],bleed],
     'bleed-sweep':['View bleed by angle','Measure artwork mixing at every selected capture.',true,[field,capture,artworks],bleed],
+    'bleed-band':['Adopt band bleed and white','Fit one other-artwork bleed fraction and common white offset from solid patches in one ribbon.',true,
+      [['patches','Solid color blocks (drag repeatedly)','rects',[]],photo,artworks],bandBleed],
+    'bleed-probe':['Adopted bleed review','Check another point or rectangle against the adopted ribbon bleed and white offset.',true,
+      [['point','Review point','point',null],field,photo]],
     'difference':['Aligned difference','Compare signed brightness between two placed captures.',true,[field,photo,photoB],
       [['gain','Display gain','number',1],['threshold','Absolute difference','number',.14]]],
     'gray-chart':['Gray chart','Measure nominal gray levels and make a tone-reference image.',true,
