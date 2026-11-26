@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#203434">
+  <title>AngleProof | Lenticular inspection</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/main.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="wordmark" href="/" aria-label="AngleProof home">
+      <span aria-hidden="true" class="prism-logo"></span>
+      <span>AngleProof</span>
+    </a>
+    <nav class="tabs" aria-label="Main navigation">
+      <button type="button" data-page="desk" class="selected">Workbench</button>
+      <button type="button" data-page="archive">Saved readings</button>
+      <button type="button" data-page="guide">Capture guide</button>
+    </nav>
+    <div class="board-menu">
+      <label class="visually-hidden" for="boards">Select board</label>
+      <select id="boards"><option value="">No board open</option></select>
+      <button type="button" class="button light" id="new-board">New board</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <p class="message" id="message" role="status" hidden></p>
+    <section id="welcome">
+      <div>
+        <p class="eyebrow">Lenticular inspection</p>
+        <h1>Make the angle<br>part of the proof.</h1>
+        <p class="intro">Read a lenticular print from its scan, artwork and angled photographs. Select regions, measure readable views and retain the original evidence.</p>
+        <div class="welcome-actions">
+          <button type="button" class="button primary" id="welcome-new">Create inspection board</button>
+        </div>
+      </div>
+      <div id="samples" class="sample-stack" aria-label="Practice boards"></div>
+    </section>
+    <section id="desk" hidden>
+      <header class="desk-head">
+        <div>
+          <p class="eyebrow">Proof board</p>
+          <h1 id="board-title"></h1>
+          <p id="board-note"></p>
+        </div>
+        <button type="button" class="button outline" id="upload-open">Import original</button>
+      </header>
+      <div class="workbench">
+        <aside class="panel originals" aria-label="Originals">
+          <div class="panel-head">
+            <h2>Originals</h2>
+            <span id="source-count" class="muted"></span>
+          </div>
+          <div class="source-list" id="source-list"></div>
+        </aside>
+        <section class="panel viewer">
+          <div class="panel-head viewer-head">
+            <div>
+              <h2 id="source-title">Image view</h2>
+              <p id="dimensions" class="muted"></p>
+            </div>
+            <div class="view-actions">
+              <button type="button" class="button subtle" id="source-edit" hidden>Edit info</button>
+              <a href="#" class="button subtle" id="raw-file" hidden>Original ↓</a>
+            </div>
+          </div>
+          <div class="canvas-holder" id="surface">
+            <p id="canvas-empty">Import a reference, inspection scan or angle photograph.</p>
+            <canvas id="image" tabindex="0" aria-label="Oriented source image. Set exact locations in the reading form."></canvas>
+          </div>
+          <div class="canvas-foot">
+            <span id="pick-help">Select a tool to mark a field or point.</span>
+            <span id="coordinates" class="mono">—</span>
+          </div>
+          <section id="result" class="result" hidden aria-label="Reading result"></section>
+        </section>
+        <aside class="panel tools" aria-label="Image readings">
+          <div class="panel-head">
+            <h2>Reading setup</h2>
+          </div>
+          <label for="tool" class="tool-label">Tool</label>
+          <select name="tool" id="tool"></select>
+          <p id="tool-description" class="tool-description"></p>
+          <form id="analysis-form">
+            <div id="controls"></div>
+            <details id="advanced">
+              <summary>Advanced options</summary>
+              <div id="advanced-controls"></div>
+            </details>
+            <button class="button primary run" id="run" type="submit">Run reading</button>
+          </form>
+          <div id="adopted" class="adopted"></div>
+        </aside>
+      </div>
+    </section>
+    <section id="archive" hidden>
+      <header class="desk-head">
+        <div><p class="eyebrow">Evidence</p><h1>Saved readings</h1><p id="archive-note"></p></div>
+        <button type="button" class="button outline" id="export-archive">Download evidence ZIP</button>
+      </header>
+      <div class="archive-body">
+        <div class="panel list-archive" id="archive-list"></div>
+        <section class="panel archive-reading" id="archive-reading" aria-label="Saved reading"></section>
+      </div>
+    </section>
+    <section class="guide" id="guide" hidden>
+      <p class="eyebrow">Capture guide</p>
+      <h1>Read a proof from original pixels</h1>
+      <div class="guide-grid">
+        <article class="panel"><h2>Start with a fixed plane</h2>
+          <p>Use a flat reference image for selection and differently angled photos of the same print. Use the placement tool to pair recognizable corner marks. A placement always maps the reference to the photographed original.</p></article>
+        <article class="panel"><h2>Mark the contrast targets</h2>
+          <p>Use two disjoint patches that should reverse order when the print changes views. Import signed angles from the same rail or camera setup. The readable bands use measured support and guarded interpolation between consecutive stations.</p></article>
+        <article class="panel"><h2>Keep the physical check</h2>
+          <p>Mark a known ruler on the flat original to produce actual-size proofs. Print at 100% and measure the 25 mm control line before judging lens pitch. Save measurements to package their original bytes and files.</p></article>
+        <article class="panel"><h2>Manage image support</h2>
+          <p>Each file is oriented by its EXIF tag. Partial alpha is excluded from readings. The bench accepts single-frame PNG, JPEG, TIFF, WebP or BMP up to 17 MiB and 4.2 million pixels.</p></article>
+      </div>
+    </section>
+  </main>
+  <dialog id="board-dialog">
+    <form method="dialog" id="board-form"><div class="dialog-head"><h2>New inspection board</h2><button data-close type="button" class="close">×</button></div>
+      <label>Board name<input name="name" required maxlength="80" autofocus></label>
+      <label>Notes<textarea name="note" rows="3" maxlength="500"></textarea></label>
+      <button class="button primary" type="submit">Create board</button>
+    </form>
+  </dialog>
+  <dialog id="import-dialog">
+    <form method="dialog" id="import-form"><div class="dialog-head"><h2>Import original</h2><button data-close type="button" class="close">×</button></div>
+      <label>Image file<input name="original" type="file" accept=".png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" required></label>
+      <label>Label<input name="name" maxlength="80"></label>
+      <label>Role<select name="role">
+        <option value="scan">Inspection scan</option>
+        <option value="target">Reference plane</option>
+        <option value="photo">Angle photograph</option>
+        <option value="reference">Artwork view</option>
+        <option value="black">Black control</option>
+        <option value="flat">Flat control</option>
+        <option value="glare">Other control</option>
+      </select></label>
+      <label id="import-angle" hidden>Angle (°)<input name="angle" type="number" step="any" min="-85" max="85"></label>
+      <button class="button primary" type="submit">Add to board</button>
+    </form>
+  </dialog>
+  <dialog id="source-dialog">
+    <form method="dialog" id="source-form"><div class="dialog-head"><h2>Edit original details</h2><button data-close type="button" class="close">×</button></div>
+      <label>Label<input name="name" required maxlength="80"></label>
+      <label id="source-angle" hidden>Angle (°)<input name="angle" type="number" step="any" min="-85" max="85"></label>
+      <button class="button primary" type="submit">Save details</button>
+    </form>
+  </dialog>
+  <dialog id="export-dialog">
+    <form method="dialog" id="export-form"><div class="dialog-head"><h2>Evidence ZIP</h2><button data-close type="button" class="close">×</button></div>
+      <p>Export selected saved readings with their measurements and files.</p>
+      <label class="checkbox"><input name="originals" type="checkbox" checked> Include untouched original files</label>
+      <button class="button primary" type="submit">Download ZIP</button>
+    </form>
+  </dialog>
+</body>
+</html>

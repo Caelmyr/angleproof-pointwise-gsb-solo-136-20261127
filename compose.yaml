@@ -1,0 +1,20 @@
+name: solo139-angleproof-v2
+services:
+  workbench:
+    image: solo139-angleproof-v2:local
+    build:
+      context: .
+      args:
+        PIP_INDEX: ${ANGLEPROOF_PIP_INDEX:-}
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${ANGLEPROOF_PORT:-19942}:8080"
+    volumes:
+      - jobs:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=2).read()"]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+volumes:
+  jobs:

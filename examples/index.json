@@ -1,0 +1,350 @@
+{
+  "prism-carousel": {
+    "title": "Prism carousel",
+    "note": "Synthetic practice originals: three artworks, an inspection scan, and ten angled captures.",
+    "active": "board",
+    "thumbnail": "sample.png",
+    "images": [
+      {
+        "key": "board",
+        "role": "target",
+        "name": "Control card",
+        "file": "target.png"
+      },
+      {
+        "key": "ref1",
+        "role": "reference",
+        "name": "Citrine artwork",
+        "file": "artwork-1.png"
+      },
+      {
+        "key": "ref2",
+        "role": "reference",
+        "name": "Verdigris artwork",
+        "file": "artwork-2.png"
+      },
+      {
+        "key": "ref3",
+        "role": "reference",
+        "name": "Mulberry artwork",
+        "file": "artwork-3.png"
+      },
+      {
+        "key": "scan",
+        "role": "scan",
+        "name": "11.7 px inspection scan",
+        "file": "film-scan.png"
+      },
+      {
+        "key": "angle0",
+        "role": "photo",
+        "name": "Capture -24°",
+        "angle": -24,
+        "file": "capture-00.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -2
+            ],
+            [
+              0,
+              1,
+              -1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle1",
+        "role": "photo",
+        "name": "Capture -18°",
+        "angle": -18,
+        "file": "capture-01.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -1
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle2",
+        "role": "photo",
+        "name": "Capture -12°",
+        "angle": -12,
+        "file": "capture-02.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle3",
+        "role": "photo",
+        "name": "Capture -6°",
+        "angle": -6,
+        "file": "capture-03.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              1
+            ],
+            [
+              0,
+              1,
+              -1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle4",
+        "role": "photo",
+        "name": "Capture +0°",
+        "angle": 0,
+        "file": "capture-04.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -2
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle5",
+        "role": "photo",
+        "name": "Capture +6°",
+        "angle": 6,
+        "file": "capture-05.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -1
+            ],
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle6",
+        "role": "photo",
+        "name": "Capture +6° / repeat",
+        "angle": 6,
+        "file": "capture-06.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              -1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle7",
+        "role": "photo",
+        "name": "Capture +12°",
+        "angle": 12,
+        "file": "capture-07.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              1
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle8",
+        "role": "photo",
+        "name": "Capture +18°",
+        "angle": 18,
+        "file": "capture-08.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -2
+            ],
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "angle9",
+        "role": "photo",
+        "name": "Capture +24°",
+        "angle": 24,
+        "file": "capture-09.png",
+        "placement": {
+          "kind": "shift",
+          "matrix": [
+            [
+              1,
+              0,
+              -1
+            ],
+            [
+              0,
+              1,
+              -1
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "key": "flat",
+        "role": "flat",
+        "name": "Flat control",
+        "file": "flat.png"
+      },
+      {
+        "key": "black",
+        "role": "black",
+        "name": "Black control",
+        "file": "black.png"
+      }
+    ],
+    "settings": {
+      "lens": {
+        "pitch": 11.7,
+        "offset": 2.75,
+        "slope": 0.12
+      },
+      "calibration": {
+        "span_mm": 25,
+        "length_px": 112.5,
+        "px_per_mm": 4.5,
+        "start": [
+          51,
+          260
+        ],
+        "end": [
+          163.5,
+          260
+        ]
+      },
+      "field": {
+        "rect": {
+          "x": 25,
+          "y": 33,
+          "w": 550,
+          "h": 317
+        }
+      }
+    }
+  }
+}

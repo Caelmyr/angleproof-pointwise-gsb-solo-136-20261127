@@ -1,0 +1,5 @@
+.git
+.venv
+.angleproof
+__pycache__
+*.pyc
