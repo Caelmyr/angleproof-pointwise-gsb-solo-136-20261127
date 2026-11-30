@@ -28,6 +28,7 @@ The host route is Python 3.11 or 3.12 with the locked requirements installed. Ru
 | Production | Adopt a ruler or reconcile several native spans, make an actual-size PDF, build a test-ladder PDF or check the nearest trim and rib |
 | Appearance | Estimate artwork mixing in observed regions, compare relative view color and inspect highlight candidates |
 | Camera calibration | Examine neutral and gray-step charts, check black and flat support and inspect corrected channels |
+| Lightbox window | Sign a tape-window sheet on a 5 × 5 flat-control grid, set one integer alarm center code and confirm lamp availability from a saved relight check |
 | Optical detail | Measure a slanted edge or printed bar target in a photo or series |
 | Defect evidence | Map local bright/dark marks, recurring positions, saturated captures and variation over angles |
 | Measured crops | Inspect intensity histograms, transverse profiles, optical density, cut-line drift and straightened strips |
@@ -41,6 +42,7 @@ The host route is Python 3.11 or 3.12 with the locked requirements installed. Ru
 - Image-space sampling uses valid opaque taps. Unsupported pixels have alpha 0 in measurement previews. A gray-card or RGB comparison is camera-relative.
 - View bands use supported camera stations and guarded linear interpolation over the configured angular gap. A photo at one angle gives evidence only from that observation. A dissolve in the blink view is labeled as a visual preview.
 - Pitch estimation assumes one straight, uniform lens family in the selected area. Printed proofs assume one planar scale. Print at 100% and confirm the 25 mm control on paper.
+- A lightbox window sheet divides the marked flat-control field into the fixed 5 × 5 grid and codes each readable cell as its median luma × 255, keeping decimals. The signed window is the largest fully read rectangle of at least 3 × 3 cells, balanced against the 8-code alarm span; the sheet reports the cell count and the tightest margin, plus the largest rectangle that fits when the full grid does not. A relight check only re-reads the signed cells against the saved integer center code. A window cell without enough support is missing evidence, and the lightbox cannot be confirmed until a passing check is saved.
 - Source PNG, JPEG, TIFF, WebP and BMP may be at most 17 MiB, 4,000 pixels on a side and 4.2 million pixels. Individual analysis and export budgets are tighter when a reading holds several images. A board can retain 48 originals, 140 MiB of original bytes and 96 saved readings. Evidence ZIPs are capped at 72 MiB.
 - The practice asset is programmatically generated. Regenerate it with `python scripts/make_samples.py` using the locked runtime.
 

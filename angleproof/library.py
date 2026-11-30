@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS reading(
     artifacts TEXT NOT NULL,
     bytes INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lightbox_confirmation(
+    sheet_id TEXT PRIMARY KEY REFERENCES reading(id) ON DELETE CASCADE,
+    board_id TEXT NOT NULL REFERENCES board(id) ON DELETE CASCADE,
+    check_id TEXT NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+    created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_source_board ON source(board_id,role,angle,created);
 CREATE INDEX IF NOT EXISTS idx_reading_board ON reading(board_id,kind,created);
 """
@@ -326,6 +332,14 @@ class Library:
                 (board_id,),
             )
             record["readings"] = [_public_reading(row, False) for row in readings]
+            confirmations = db.execute(
+                "SELECT sheet_id,check_id,created FROM lightbox_confirmation WHERE board_id=?",
+                (board_id,),
+            )
+            record["lightbox_confirmations"] = [
+                {"sheet_id": row["sheet_id"], "check_id": row["check_id"], "created": row["created"]}
+                for row in confirmations
+            ]
         return record
 
     def _insert_board(self, db: sqlite3.Connection, name: str, note: str, sample: str | None) -> str:
@@ -548,6 +562,28 @@ class Library:
     def reading(self, board_id: str, reading_id: str) -> dict:
         with self.connect() as db:
             return _public_reading(self._get_reading(db, board_id, reading_id), True)
+
+    def confirm_lightbox(self, board_id: str, check_id: str) -> dict:
+        with self.connect(write=True) as db:
+            check_row = self._get_reading(db, board_id, check_id)
+            if check_row["kind"] != "lightbox-check":
+                raise InputError("Choose a saved lightbox relight check.")
+            state = json.loads(check_row["state"])
+            verdict = state.get("lightbox_check")
+            if not verdict or verdict.get("outcome") != "pass":
+                raise InputError("Only a passing relight check can confirm the lightbox.")
+            sheet_id = verdict["sheet_id"]
+            sheet = self._get_reading(db, board_id, sheet_id)
+            if sheet["kind"] != "lightbox-window":
+                raise InputError("The check does not reference a lightbox window sheet on this board.")
+            stamp = _now()
+            db.execute(
+                "INSERT INTO lightbox_confirmation(sheet_id,board_id,check_id,created) VALUES(?,?,?,?)"
+                " ON CONFLICT(sheet_id) DO UPDATE SET check_id=excluded.check_id,created=excluded.created",
+                (sheet_id, board_id, check_id, stamp),
+            )
+            db.execute("UPDATE board SET updated=? WHERE id=?", (stamp, board_id))
+        return self.board(board_id)
 
     def artifact(self, board_id: str, reading_id: str, filename: str) -> Path:
         reading = self.reading(board_id, reading_id)

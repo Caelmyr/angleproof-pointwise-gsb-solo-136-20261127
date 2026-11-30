@@ -152,6 +152,8 @@ export const groups = [
     'strip':['Straighten a strip','Sample both sides of a tilted line into a rectangular evidence image.',false,line,
       [['half_width','Half-width (px)','number',10]]],
     'uniformity':['Patch uniformity','Compare supported brightness across an image grid.',false,[field],[['grid','Grid size','number',5],gain]],
+    'lightbox-window':['Lightbox window sheet','Sign a tape window on a 5 × 5 flat-control grid with one integer alarm center code.',false,
+      [field],[gain],'flat'],
     'density':['Relative optical density','Measure from a known white region on the original.',false,[field,white],[lineSky]],
     'contact':['Angular contact sheet','Print a grid of aligned views for easy inspection.',true,[field,capture],playback],
     'blink':['Angle blink proof','Compare aligned views in an animated PNG.',true,[field,capture],

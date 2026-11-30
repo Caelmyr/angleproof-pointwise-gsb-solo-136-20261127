@@ -6,7 +6,8 @@ const context = canvas.getContext('2d');
 const state = {
   board: null, catalog: null, tool: 'view-zones', selection: null, page: 'desk',
   image: null, requestID: 0, activeBoardID: 0, mode: null, drag: null, latest: null,
-  archives: new Set(), saved: null, busy: false, fieldInputs: new Map()
+  archives: new Set(), saved: null, busy: false, fieldInputs: new Map(),
+  lightbox: { sheetId: null, check: null, busy: false }
 };
 
 const pageTabs = Array.from(document.querySelectorAll('[data-page]'));
@@ -112,6 +113,7 @@ function openBoard(board) {
   state.saved = null;
   state.archives.clear();
   state.fieldInputs.clear();
+  state.lightbox = { sheetId: null, check: null, busy: false };
   state.mode = null;
   state.activeBoardID++;
   localStorage.setItem('angleproof-board',board?.id || '');
@@ -672,6 +674,11 @@ async function saveReading(reading) {
   state.board=stored;
   message('Saved '+result.name+'.');
   drawAdopted();
+  if (reading.kind === 'lightbox-check' && state.lightbox.sheetId) {
+    state.lightbox.check = result;
+    if (state.page === 'archive') renderLightbox();
+  }
+  return result;
 }
 $('analysis-form').addEventListener('submit', action(async () => {
   if (state.busy||!state.board) return;
@@ -725,13 +732,17 @@ function drawArchive() {
     checkbox.addEventListener('change',()=>checkbox.checked?state.archives.add(row.id):state.archives.delete(row.id));
     const select=button(row.name,'link-button',action(async()=>{
       state.saved=await request(boardPath('/readings/'+row.id));
+      state.lightbox={ sheetId: state.saved.body.kind==='lightbox-window' ? row.id : null, check: null, busy:false };
       resultBody(detail,state.saved.body,boardPath('/readings/'+row.id+'/files/'),row.id);
+      renderLightbox();
     }));
     line.append(checkbox,select);
     list.append(line);
   }
-  if (state.saved) resultBody(detail,state.saved.body,boardPath('/readings/'+state.saved.id+'/files/'),state.saved.id);
-  else detail.append(element('p','muted','Choose a reading to review its original evidence.'));
+  if (state.saved) {
+    resultBody(detail,state.saved.body,boardPath('/readings/'+state.saved.id+'/files/'),state.saved.id);
+    renderLightbox();
+  } else detail.append(element('p','muted','Choose a reading to review its original evidence.'));
 }
 function options() {
   $('tool').replaceChildren();
@@ -746,6 +757,116 @@ function options() {
     $('tool').append(field);
   }
   $('tool').value=state.tool;
+}
+const confirmationFor = (sheetId) =>
+  state.board?.lightbox_confirmations?.find(item => item.sheet_id === sheetId) || null;
+
+function renderConfirmZone(panel, sheetId) {
+  const zone = element('div','confirm-zone');
+  const record = confirmationFor(sheetId);
+  if (record) {
+    zone.append(
+      element('h3','','Lightbox availability'),
+      element('p','confirm-pass','✓ Confirmed available — passing relight check saved on this sheet.'),
+      element('p','muted','Confirmed at '+new Date(record.created).toLocaleString()+' (check '+record.check_id+').'),
+    );
+    panel.append(zone);
+    return;
+  }
+  const savedCheck = state.lightbox.check;
+  const savedView = savedCheck?.body;
+  const verify = button('Confirm lightbox available','button primary',
+    action(async () => {
+      if (!savedView) {
+        message('Run and save a passing relight check before confirming the lightbox.',true);
+        return;
+      }
+      verify.disabled = true;
+      try {
+        state.board = await request(boardPath('/confirm-lightbox'),
+          {method:'POST',data:{check:savedCheck.id}});
+        message('Lightbox confirmed available from this sheet.');
+        renderLightbox();
+      } finally {
+        verify.disabled = false;
+      }
+    }));
+  const locked = !savedView || savedView.fields.outcome !== 'pass';
+  verify.disabled = locked;
+  let reason;
+  if (!savedCheck) reason = 'No relight check has been run and saved on this sheet yet.';
+  else if (!savedView) reason = 'Save the relight check before the lightbox can be confirmed.';
+  else if (savedView.fields.outcome !== 'pass') reason = 'The saved check does not pass; confirmation stays locked.';
+  zone.append(element('h3','','Lightbox availability'), verify);
+  if (reason) zone.append(element('p','muted',reason));
+  panel.append(zone);
+}
+
+function renderLightbox() {
+  const panel = $('lightbox-panel');
+  panel.replaceChildren();
+  const sheetId = state.lightbox.sheetId;
+  if (!sheetId || state.saved?.id !== sheetId) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const sheet = state.saved.body;
+  panel.append(element('h2','','Lightbox relight verification'));
+  panel.append(element('p','hint',
+    'Re-read the signed window on a flat control from the same camera position and size as the sheet original.'));
+  const form = element('form','lightbox-form');
+  const original = sheet.originals[0];
+  const flats = state.board.sources.filter(item =>
+    item.role === 'flat' && item.width === original.width && item.height === original.height);
+  const select = element('select');
+  if (!flats.length) {
+    const none = element('option','','No matching flat control');
+    none.value='';
+    select.append(none);
+    select.disabled = true;
+  } else {
+    for (const item of flats) {
+      const option = element('option','',item.name);
+      option.value = item.id;
+      select.append(option);
+    }
+  }
+  const run = button('Run relight check','button primary',action(async event => {
+    event.preventDefault();
+    if (state.lightbox.busy || !select.value) return;
+    state.lightbox.busy = true;
+    state.lightbox.check = null;
+    run.disabled = true;
+    message('Re-reading the signed window…');
+    try {
+      const result = await request(boardPath('/run/lightbox-check'), {
+        method:'POST',
+        data:{source:select.value, sheet_reading:sheetId},
+      });
+      state.lightbox.check = result;
+      message('');
+      renderLightbox();
+    } catch (err) {
+      message(err.message,true);
+    } finally {
+      state.lightbox.busy = false;
+      run.disabled = !select.value;
+    }
+  }));
+  form.append(element('label','','Relight flat control'), select, run);
+  panel.append(form);
+  const check = state.lightbox.check;
+  if (check) {
+    const holder = element('section','lightbox-check-result');
+    if (check.body) {
+      resultBody(holder, check.body, boardPath('/readings/'+check.id+'/files/'), check.id);
+    } else {
+      resultBody(holder, check, boardPath('/preview/'+check.token+'/'));
+    }
+    panel.append(holder);
+  }
+  renderConfirmZone(panel, sheetId);
 }
 $('tool').addEventListener('change', () => chooseTool($('tool').value));
 $('boards').addEventListener('change',action(async event=>{

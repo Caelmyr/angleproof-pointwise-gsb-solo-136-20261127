@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from . import angular, archive, bleed, coverage, defects, density, geometry, interlace
-from . import bars, calibration, color, edges, inspection, light, observe, optics, playback, press, rulers, target
+from . import bars, calibration, color, edges, inspection, light, lightbox, observe, optics, playback, press, rulers, target
 from .imaging import (
     InputError, Rect, dot, elements, integer, number, outline, point, quantiles, rect, segment, to_png,
 )
@@ -264,6 +264,18 @@ class Bench:
         return density.uniformity(source, self.field(source), self.count("grid", 5, 2, 12),
                                   self.numeric("minimum_coverage", .75, .05, 1))
 
+    def lightbox_sheet(self) -> Reading:
+        source = self.active()
+        return lightbox.window_sheet(source, self.field(source),
+                                     self.numeric("minimum_coverage", .75, .05, 1))
+
+    def lightbox_relight(self) -> Reading:
+        sheet_id = self.data.get("sheet_reading")
+        if not isinstance(sheet_id, str):
+            raise InputError("Open a saved lightbox window sheet to run the relight check.")
+        flat = self.auxiliary(kind="flat", key="source", geometry_required=False)
+        return lightbox.relight_check(self.library, self.board_id, sheet_id, flat)
+
     def pitch(self) -> Reading:
         source = self.active()
         return optics.analyze(source, self.field(source), self.numeric("pitch_min", 6, 2.1, 149),
@@ -509,6 +521,8 @@ TOOLS: dict[str, Callable[[Bench], Reading]] = {
     "line": Bench.line_reading,
     "density": Bench.optical_density,
     "uniformity": Bench.plainness,
+    "lightbox-window": Bench.lightbox_sheet,
+    "lightbox-check": Bench.lightbox_relight,
     "pitch": Bench.pitch,
     "pitch-check": Bench.pitch_check,
     "extract": Bench.extract,

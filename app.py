@@ -220,6 +220,14 @@ def create_app(data_dir: Path | None = None) -> Flask:
     def get_reading(board_id: str, reading_id: str):
         return jsonify(library.reading(board_id, reading_id))
 
+    @app.post("/api/boards/<board_id>/confirm-lightbox")
+    def confirm_lightbox(board_id: str):
+        chosen = body()
+        check_id = chosen.get("check")
+        if not isinstance(check_id, str):
+            raise InputError("Choose a saved relight check.")
+        return jsonify(library.confirm_lightbox(board_id, check_id))
+
     @app.get("/api/boards/<board_id>/readings/<reading_id>/export/<form>")
     def export_reading(board_id: str, reading_id: str, form: str):
         record = library.reading(board_id, reading_id)
